@@ -259,6 +259,79 @@ describe("Projects API & authenticated MongoDB persistence", () => {
     expect(badUrlRes.body.error.code).toBe("VALIDATION_ERROR");
   });
 
+  it("persists customized material, lighting, environment, and camera properties across save/load", async () => {
+    const alice = await createAuthenticatedAgent("Alice", "alice@example.com");
+
+    const createRes = await alice.post("/api/projects").send({
+      projectId: "visual-polish-room",
+      name: "Visual Polish Room",
+      scene: {
+        schemaVersion: 1,
+        starterMode: "sample-room",
+        selectedId: "mesh-hero",
+        nodes: [
+          {
+            id: "mesh-hero",
+            name: "Hero Sphere",
+            kind: "mesh",
+            parentId: null,
+            visible: true,
+            locked: false,
+            position: [0, 1, 0],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+            primitive: "sphere",
+            dimensions: "1.2m diameter",
+            material: { color: "#d4a24c", roughness: 0.24, metalness: 0.9, label: "Anodized Brass" }
+          }
+        ],
+        environment: {
+          backgroundColor: "#120e16",
+          groundColor: "#1b1424",
+          fogEnabled: false,
+          fogColor: "#120e16",
+          fogNear: 15,
+          fogFar: 40
+        },
+        lighting: {
+          ambient: { enabled: true, color: "#fed7aa", intensity: 0.35 },
+          hemisphere: {
+            enabled: true,
+            skyColor: "#fbbf24",
+            groundColor: "#1e1b4b",
+            intensity: 0.45
+          },
+          keyLight: {
+            type: "spot",
+            enabled: true,
+            color: "#fbbf24",
+            intensity: 2.2,
+            position: [4.5, 7.5, 4.5],
+            castShadow: true
+          },
+          fillLight: { enabled: false, color: "#818cf8", intensity: 0.2, position: [-5, 4, -4] }
+        },
+        camera: {
+          projection: "orthographic",
+          fov: 38,
+          orthoZoom: 95,
+          preset: "top",
+          position: [0.01, 9.5, 0.01],
+          target: [0, 0, 0]
+        }
+      }
+    });
+
+    expect(createRes.status).toBe(201);
+    const getRes = await alice.get("/api/projects/visual-polish-room");
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.project.scene.nodes[0].material.label).toBe("Anodized Brass");
+    expect(getRes.body.project.scene.environment.backgroundColor).toBe("#120e16");
+    expect(getRes.body.project.scene.lighting.keyLight.type).toBe("spot");
+    expect(getRes.body.project.scene.camera.projection).toBe("orthographic");
+    expect(getRes.body.project.scene.camera.preset).toBe("top");
+  });
+
   it("returns 503 DATABASE_UNAVAILABLE cleanly when MongoDB is disconnected", async () => {
     await disconnectDatabase();
     const res = await request(app).get("/api/projects");

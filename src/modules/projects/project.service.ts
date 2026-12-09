@@ -2,6 +2,9 @@ import crypto from "node:crypto";
 import { AppError } from "../../utils/appError.js";
 import { ProjectModel, type ProjectDocumentType } from "./project.model.js";
 import {
+  DEFAULT_SCENE_CAMERA_DTO,
+  DEFAULT_SCENE_ENVIRONMENT_DTO,
+  DEFAULT_SCENE_LIGHTING_DTO,
   SCENE_SCHEMA_VERSION,
   validateSceneIntegrity,
   type CreateProjectDto,
@@ -92,12 +95,96 @@ function toSceneDto(scene: ProjectDocumentType["scene"]): ScenePayloadDto {
           dimensions: node.dimensions ?? "1m × 1m × 1m",
           source: node.source ?? "PromptSpace 3D Starter Pack",
           license: node.license ?? "CC0-1.0",
-          attribution: node.attribution ?? "CC0 1.0 Universal"
+          attribution: node.attribution ?? "CC0 1.0 Universal",
+          ...(node.material
+            ? {
+                material: {
+                  color: node.material.color,
+                  roughness: node.material.roughness,
+                  metalness: node.material.metalness,
+                  label: node.material.label
+                }
+              }
+            : {})
         } satisfies SceneNodeDto;
       }
 
       return { ...base, kind: "group" } satisfies SceneNodeDto;
-    })
+    }),
+    environment: {
+      backgroundColor:
+        scene.environment?.backgroundColor ?? DEFAULT_SCENE_ENVIRONMENT_DTO.backgroundColor,
+      groundColor: scene.environment?.groundColor ?? DEFAULT_SCENE_ENVIRONMENT_DTO.groundColor,
+      fogEnabled: scene.environment?.fogEnabled ?? DEFAULT_SCENE_ENVIRONMENT_DTO.fogEnabled,
+      fogColor: scene.environment?.fogColor ?? DEFAULT_SCENE_ENVIRONMENT_DTO.fogColor,
+      fogNear: scene.environment?.fogNear ?? DEFAULT_SCENE_ENVIRONMENT_DTO.fogNear,
+      fogFar: scene.environment?.fogFar ?? DEFAULT_SCENE_ENVIRONMENT_DTO.fogFar
+    },
+    lighting: {
+      ambient: {
+        enabled: scene.lighting?.ambient?.enabled ?? DEFAULT_SCENE_LIGHTING_DTO.ambient.enabled,
+        color: scene.lighting?.ambient?.color ?? DEFAULT_SCENE_LIGHTING_DTO.ambient.color,
+        intensity:
+          scene.lighting?.ambient?.intensity ?? DEFAULT_SCENE_LIGHTING_DTO.ambient.intensity
+      },
+      hemisphere: {
+        enabled:
+          scene.lighting?.hemisphere?.enabled ?? DEFAULT_SCENE_LIGHTING_DTO.hemisphere.enabled,
+        skyColor:
+          scene.lighting?.hemisphere?.skyColor ?? DEFAULT_SCENE_LIGHTING_DTO.hemisphere.skyColor,
+        groundColor:
+          scene.lighting?.hemisphere?.groundColor ??
+          DEFAULT_SCENE_LIGHTING_DTO.hemisphere.groundColor,
+        intensity:
+          scene.lighting?.hemisphere?.intensity ?? DEFAULT_SCENE_LIGHTING_DTO.hemisphere.intensity
+      },
+      keyLight: {
+        type: scene.lighting?.keyLight?.type ?? DEFAULT_SCENE_LIGHTING_DTO.keyLight.type,
+        enabled: scene.lighting?.keyLight?.enabled ?? DEFAULT_SCENE_LIGHTING_DTO.keyLight.enabled,
+        color: scene.lighting?.keyLight?.color ?? DEFAULT_SCENE_LIGHTING_DTO.keyLight.color,
+        intensity:
+          scene.lighting?.keyLight?.intensity ?? DEFAULT_SCENE_LIGHTING_DTO.keyLight.intensity,
+        position: [
+          scene.lighting?.keyLight?.position?.[0] ??
+            DEFAULT_SCENE_LIGHTING_DTO.keyLight.position[0],
+          scene.lighting?.keyLight?.position?.[1] ??
+            DEFAULT_SCENE_LIGHTING_DTO.keyLight.position[1],
+          scene.lighting?.keyLight?.position?.[2] ?? DEFAULT_SCENE_LIGHTING_DTO.keyLight.position[2]
+        ],
+        castShadow:
+          scene.lighting?.keyLight?.castShadow ?? DEFAULT_SCENE_LIGHTING_DTO.keyLight.castShadow
+      },
+      fillLight: {
+        enabled: scene.lighting?.fillLight?.enabled ?? DEFAULT_SCENE_LIGHTING_DTO.fillLight.enabled,
+        color: scene.lighting?.fillLight?.color ?? DEFAULT_SCENE_LIGHTING_DTO.fillLight.color,
+        intensity:
+          scene.lighting?.fillLight?.intensity ?? DEFAULT_SCENE_LIGHTING_DTO.fillLight.intensity,
+        position: [
+          scene.lighting?.fillLight?.position?.[0] ??
+            DEFAULT_SCENE_LIGHTING_DTO.fillLight.position[0],
+          scene.lighting?.fillLight?.position?.[1] ??
+            DEFAULT_SCENE_LIGHTING_DTO.fillLight.position[1],
+          scene.lighting?.fillLight?.position?.[2] ??
+            DEFAULT_SCENE_LIGHTING_DTO.fillLight.position[2]
+        ]
+      }
+    },
+    camera: {
+      projection: scene.camera?.projection ?? DEFAULT_SCENE_CAMERA_DTO.projection,
+      fov: scene.camera?.fov ?? DEFAULT_SCENE_CAMERA_DTO.fov,
+      orthoZoom: scene.camera?.orthoZoom ?? DEFAULT_SCENE_CAMERA_DTO.orthoZoom,
+      preset: scene.camera?.preset ?? DEFAULT_SCENE_CAMERA_DTO.preset,
+      position: [
+        scene.camera?.position?.[0] ?? DEFAULT_SCENE_CAMERA_DTO.position[0],
+        scene.camera?.position?.[1] ?? DEFAULT_SCENE_CAMERA_DTO.position[1],
+        scene.camera?.position?.[2] ?? DEFAULT_SCENE_CAMERA_DTO.position[2]
+      ],
+      target: [
+        scene.camera?.target?.[0] ?? DEFAULT_SCENE_CAMERA_DTO.target[0],
+        scene.camera?.target?.[1] ?? DEFAULT_SCENE_CAMERA_DTO.target[1],
+        scene.camera?.target?.[2] ?? DEFAULT_SCENE_CAMERA_DTO.target[2]
+      ]
+    }
   };
 }
 
@@ -167,6 +254,9 @@ export async function createProject(
     starterMode: "sample-room",
     selectedId: null,
     nodes: [],
+    environment: DEFAULT_SCENE_ENVIRONMENT_DTO,
+    lighting: DEFAULT_SCENE_LIGHTING_DTO,
+    camera: DEFAULT_SCENE_CAMERA_DTO,
     updatedAt: new Date().toISOString()
   };
 

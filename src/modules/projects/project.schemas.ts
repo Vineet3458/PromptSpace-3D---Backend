@@ -27,11 +27,104 @@ const scaleVec3Schema = z.tuple([
 
 const primitiveKindSchema = z.enum(["box", "sphere", "cylinder", "cone", "torus", "plane"]);
 
+const hexColorSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Color must be a 6-digit hex code.");
+
 const sceneMaterialSchema = z.object({
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Material color must be a 6-digit hex code."),
+  color: hexColorSchema,
   roughness: finiteNumber.min(0).max(1),
   metalness: finiteNumber.min(0).max(1),
   label: z.string().trim().min(1).max(80)
+});
+
+export const DEFAULT_SCENE_ENVIRONMENT_DTO = {
+  backgroundColor: "#090b10",
+  groundColor: "#0d1119",
+  fogEnabled: true,
+  fogColor: "#090b10",
+  fogNear: 20,
+  fogFar: 48
+};
+
+export const DEFAULT_SCENE_LIGHTING_DTO = {
+  ambient: { enabled: true, color: "#ffffff", intensity: 0.45 },
+  hemisphere: { enabled: true, skyColor: "#dbeafe", groundColor: "#0f172a", intensity: 0.55 },
+  keyLight: {
+    type: "directional" as const,
+    enabled: true,
+    color: "#ffffff",
+    intensity: 1.35,
+    position: [6, 9, 5] as [number, number, number],
+    castShadow: true
+  },
+  fillLight: {
+    enabled: true,
+    color: "#93c5fd",
+    intensity: 0.4,
+    position: [-5, 4, -4] as [number, number, number]
+  }
+};
+
+export const DEFAULT_SCENE_CAMERA_DTO = {
+  projection: "perspective" as const,
+  fov: 45,
+  orthoZoom: 75,
+  preset: "isometric" as const,
+  position: [5.5, 4.2, 6.2] as [number, number, number],
+  target: [0, 0.65, 0] as [number, number, number]
+};
+
+const sceneEnvironmentSchema = z.object({
+  backgroundColor: hexColorSchema.default(DEFAULT_SCENE_ENVIRONMENT_DTO.backgroundColor),
+  groundColor: hexColorSchema.default(DEFAULT_SCENE_ENVIRONMENT_DTO.groundColor),
+  fogEnabled: z.boolean().default(DEFAULT_SCENE_ENVIRONMENT_DTO.fogEnabled),
+  fogColor: hexColorSchema.default(DEFAULT_SCENE_ENVIRONMENT_DTO.fogColor),
+  fogNear: finiteNumber.min(1).max(120).default(DEFAULT_SCENE_ENVIRONMENT_DTO.fogNear),
+  fogFar: finiteNumber.min(5).max(240).default(DEFAULT_SCENE_ENVIRONMENT_DTO.fogFar)
+});
+
+const sceneLightingSchema = z.object({
+  ambient: z
+    .object({
+      enabled: z.boolean().default(true),
+      color: hexColorSchema.default("#ffffff"),
+      intensity: finiteNumber.min(0).max(3).default(0.45)
+    })
+    .default(DEFAULT_SCENE_LIGHTING_DTO.ambient),
+  hemisphere: z
+    .object({
+      enabled: z.boolean().default(true),
+      skyColor: hexColorSchema.default("#dbeafe"),
+      groundColor: hexColorSchema.default("#0f172a"),
+      intensity: finiteNumber.min(0).max(3).default(0.55)
+    })
+    .default(DEFAULT_SCENE_LIGHTING_DTO.hemisphere),
+  keyLight: z
+    .object({
+      type: z.enum(["directional", "point", "spot"]).default("directional"),
+      enabled: z.boolean().default(true),
+      color: hexColorSchema.default("#ffffff"),
+      intensity: finiteNumber.min(0).max(5).default(1.35),
+      position: positionVec3Schema.default(DEFAULT_SCENE_LIGHTING_DTO.keyLight.position),
+      castShadow: z.boolean().default(true)
+    })
+    .default(DEFAULT_SCENE_LIGHTING_DTO.keyLight),
+  fillLight: z
+    .object({
+      enabled: z.boolean().default(true),
+      color: hexColorSchema.default("#93c5fd"),
+      intensity: finiteNumber.min(0).max(3).default(0.4),
+      position: positionVec3Schema.default(DEFAULT_SCENE_LIGHTING_DTO.fillLight.position)
+    })
+    .default(DEFAULT_SCENE_LIGHTING_DTO.fillLight)
+});
+
+const sceneCameraSchema = z.object({
+  projection: z.enum(["perspective", "orthographic"]).default("perspective"),
+  fov: finiteNumber.min(20).max(90).default(45),
+  orthoZoom: finiteNumber.min(20).max(200).default(75),
+  preset: z.enum(["isometric", "front", "side", "top", "custom"]).default("isometric"),
+  position: positionVec3Schema.default(DEFAULT_SCENE_CAMERA_DTO.position),
+  target: positionVec3Schema.default(DEFAULT_SCENE_CAMERA_DTO.target)
 });
 
 const baseNodeShape = {
@@ -79,7 +172,8 @@ const sceneAssetNodeSchema = z.object({
   dimensions: z.string().trim().min(1).max(120),
   source: z.string().trim().min(1).max(200),
   license: z.string().trim().min(1).max(80),
-  attribution: z.string().trim().min(1).max(240)
+  attribution: z.string().trim().min(1).max(240),
+  material: sceneMaterialSchema.optional()
 });
 
 export const sceneNodeSchema = z.discriminatedUnion("kind", [
@@ -93,6 +187,9 @@ export const scenePayloadSchema = z.object({
   starterMode: z.enum(["blank", "sample-room"]).default("sample-room"),
   selectedId: z.string().trim().min(1).max(120).nullable().default(null),
   nodes: z.array(sceneNodeSchema).max(2000).default([]),
+  environment: sceneEnvironmentSchema.default(DEFAULT_SCENE_ENVIRONMENT_DTO),
+  lighting: sceneLightingSchema.default(DEFAULT_SCENE_LIGHTING_DTO),
+  camera: sceneCameraSchema.default(DEFAULT_SCENE_CAMERA_DTO),
   updatedAt: z.string().optional()
 });
 
