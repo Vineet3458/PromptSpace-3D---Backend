@@ -1,10 +1,12 @@
-import express, { type Express } from "express";
+import cookieParser from "cookie-parser";
 import cors from "cors";
+import express, { type Express } from "express";
 import swaggerUi from "swagger-ui-express";
 import { env } from "./config/env.js";
 import { openApiSpec } from "./docs/openapi.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { notFoundHandler } from "./middleware/notFound.js";
+import { authRouter } from "./modules/auth/auth.routes.js";
 import { projectsRouter } from "./modules/projects/project.routes.js";
 import { healthRouter } from "./routes/health.js";
 
@@ -14,12 +16,15 @@ export function createApp(): Express {
   app.use(
     cors({
       origin: env.CORS_ORIGIN,
-      allowedHeaders: ["Content-Type", "x-owner-id"]
+      credentials: true,
+      allowedHeaders: ["Content-Type", "Authorization"]
     })
   );
+  app.use(cookieParser());
   app.use(express.json({ limit: env.JSON_BODY_LIMIT }));
 
   app.use("/api", healthRouter);
+  app.use("/api/auth", authRouter);
   app.use("/api/projects", projectsRouter);
   app.get("/api/docs.json", (_req, res) => {
     res.status(200).json(openApiSpec);

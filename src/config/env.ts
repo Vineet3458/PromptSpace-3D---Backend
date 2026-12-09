@@ -1,20 +1,43 @@
+import crypto from "node:crypto";
 import dotenv from "dotenv";
 import { z } from "zod";
 
 dotenv.config();
 
-const envSchema = z.object({
+const rawEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
-  MONGODB_URI: z
-    .string()
-    .min(1)
-    .default(
-      "mongodb://vineetyadav3458_db_user:O2nEQa1Whm9LjIqy@ac-uyb3myq-shard-00-00.d4g6vht.mongodb.net:27017,ac-uyb3myq-shard-00-01.d4g6vht.mongodb.net:27017,ac-uyb3myq-shard-00-02.d4g6vht.mongodb.net:27017/?ssl=true&replicaSet=atlas-6tu9bn-shard-0&authSource=admin"
-    ),
-  DEFAULT_OWNER_ID: z.string().trim().min(1).max(64).default("local-dev-owner"),
-  JSON_BODY_LIMIT: z.string().default("2mb")
+  MONGODB_URI: z.string().min(1).default("mongodb://127.0.0.1:27017/promptspace3d"),
+  JSON_BODY_LIMIT: z.string().default("2mb"),
+  JWT_SECRET: z.string().optional(),
+  JWT_EXPIRES_IN: z.string().default("7d"),
+  AUTH_COOKIE_NAME: z.string().trim().min(1).default("ps3d_session")
 });
 
-export const env = envSchema.parse(process.env);
+const parsed = rawEnvSchema.parse(process.env);
+
+function resolveJwtSecret(): string {
+  const provided = parsed.JWT_SECRET?.trim();
+  if (provided && provided.length >= 32) {
+    return provided;
+  }
+
+  if (parsed.NODE_ENV === "production") {
+    throw new Error(
+      "JWT_SECRET environment variable (at least 32 characters) is required in production."
+    );
+  }
+
+  if (parsed.NODE_ENV === "development") {
+    console.warn(
+      "[server] JWT_SECRET not set (or < 32 chars). Using an ephemeral runtime secret for local development."
+    );
+  }
+  return crypto.randomBytes(32).toString("hex");
+}
+
+export const env = {
+  ...parsed,
+  JWT_SECRET: resolveJwtSecret()
+};

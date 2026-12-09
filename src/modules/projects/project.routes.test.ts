@@ -3,6 +3,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import request from "supertest";
 import { createApp } from "../../app.js";
 import { connectDatabase, disconnectDatabase } from "../../config/database.js";
+import { UserModel } from "../auth/user.model.js";
 import { ProjectModel } from "./project.model.js";
 
 const app = createApp();
@@ -46,7 +47,18 @@ const VALID_SCENE = {
   ]
 };
 
-describe("Projects API & MongoDB persistence", () => {
+async function createAuthenticatedAgent(name: string, email: string) {
+  const agent = request.agent(app);
+  const res = await agent.post("/api/auth/register").send({
+    name,
+    email,
+    password: "TestPassword123!"
+  });
+  expect(res.status).toBe(201);
+  return agent;
+}
+
+describe("Projects API & authenticated MongoDB persistence", () => {
   beforeAll(async () => {
     mongoServer = await MongoMemoryServer.create();
     const ok = await connectDatabase(mongoServer.getUri());
@@ -61,7 +73,7 @@ describe("Projects API & MongoDB persistence", () => {
   });
 
   beforeEach(async () => {
-    await ProjectModel.deleteMany({});
+    await Promise.all([ProjectModel.deleteMany({}), UserModel.deleteMany({})]);
   });
 
   it("reports healthy status and serves OpenAPI docs JSON", async () => {
@@ -72,132 +84,113 @@ describe("Projects API & MongoDB persistence", () => {
     const docsRes = await request(app).get("/api/docs.json");
     expect(docsRes.status).toBe(200);
     expect(docsRes.body.openapi).toBe("3.0.3");
-    expect(docsRes.body.paths["/api/projects"]).toBeDefined();
+    expect(docsRes.body.paths["/api/auth/login"]).toBeDefined();
   });
 
-  it("performs create, list, get, update, and delete CRUD for the owning user", async () => {
-    const createRes = await request(app)
-      .post("/api/projects")
-      .set("x-owner-id", "owner-alice")
-      .send({
-        projectId: "alice-studio",
-        name: "Alice Studio",
-        category: "Interior",
-        description: "Test studio",
-        scene: VALID_SCENE
-      });
+  it("performs create, list, get, update, and delete CRUD for the authenticated owner", async () => {
+    const alice = await createAuthenticatedAgent("Alice", "alice@example.com");
+
+    const createRes = await alice.post("/api/projects").send({
+      projectId: "alice-studio",
+      name: "Alice Studio",
+      category: "Interior",
+      description: "Test studio",
+      scene: VALID_SCENE
+    });
 
     expect(createRes.status).toBe(201);
     expect(createRes.body.project.projectId).toBe("alice-studio");
     expect(createRes.body.project.objectCount).toBe(2);
 
-    const listRes = await request(app).get("/api/projects").set("x-owner-id", "owner-alice");
+    const listRes = await alice.get("/api/projects");
     expect(listRes.status).toBe(200);
     expect(listRes.body.projects).toHaveLength(1);
     expect(listRes.body.projects[0].name).toBe("Alice Studio");
 
-    const getRes = await request(app)
-      .get("/api/projects/alice-studio")
-      .set("x-owner-id", "owner-alice");
+    const getRes = await alice.get("/api/projects/alice-studio");
     expect(getRes.status).toBe(200);
     expect(getRes.body.project.scene.nodes).toHaveLength(2);
 
-    const updateRes = await request(app)
-      .put("/api/projects/alice-studio")
-      .set("x-owner-id", "owner-alice")
-      .send({
-        name: "Alice Renamed Studio",
-        scene: {
-          ...VALID_SCENE,
-          nodes: VALID_SCENE.nodes.map((node) =>
-            node.id === "cube-1" ? { ...node, position: [2, 0.55, -1] } : node
-          )
-        }
-      });
+    const updateRes = await alice.put("/api/projects/alice-studio").send({
+      name: "Alice Renamed Studio",
+      scene: {
+        ...VALID_SCENE,
+        nodes: VALID_SCENE.nodes.map((node) =>
+          node.id === "cube-1" ? { ...node, position: [2, 0.55, -1] } : node
+        )
+      }
+    });
     expect(updateRes.status).toBe(200);
     expect(updateRes.body.project.name).toBe("Alice Renamed Studio");
     expect(updateRes.body.project.scene.nodes[1].position).toEqual([2, 0.55, -1]);
 
-    const delRes = await request(app)
-      .delete("/api/projects/alice-studio")
-      .set("x-owner-id", "owner-alice");
+    const delRes = await alice.delete("/api/projects/alice-studio");
     expect(delRes.status).toBe(200);
     expect(delRes.body.deleted).toBe(true);
 
-    const afterDelRes = await request(app)
-      .get("/api/projects/alice-studio")
-      .set("x-owner-id", "owner-alice");
+    const afterDelRes = await alice.get("/api/projects/alice-studio");
     expect(afterDelRes.status).toBe(404);
   });
 
-  it("enforces project ownership across list, get, update, and delete", async () => {
-    await request(app)
+  it("enforces project ownership between two authenticated users and blocks unauthenticated requests", async () => {
+    const alice = await createAuthenticatedAgent("Alice", "alice@example.com");
+    const bob = await createAuthenticatedAgent("Bob", "bob@example.com");
+
+    await alice
       .post("/api/projects")
-      .set("x-owner-id", "owner-alice")
       .send({ projectId: "private-scene", name: "Private Scene", scene: VALID_SCENE });
 
-    const bobList = await request(app).get("/api/projects").set("x-owner-id", "owner-bob");
+    // Unauthenticated user gets 401
+    expect((await request(app).get("/api/projects/private-scene")).status).toBe(401);
+
+    // Bob gets empty list and 403 on Alice's private project
+    const bobList = await bob.get("/api/projects");
     expect(bobList.status).toBe(200);
     expect(bobList.body.projects).toHaveLength(0);
 
-    const bobGet = await request(app)
-      .get("/api/projects/private-scene")
-      .set("x-owner-id", "owner-bob");
+    const bobGet = await bob.get("/api/projects/private-scene");
     expect(bobGet.status).toBe(403);
     expect(bobGet.body.error.code).toBe("FORBIDDEN");
 
-    const bobPut = await request(app)
-      .put("/api/projects/private-scene")
-      .set("x-owner-id", "owner-bob")
-      .send({ name: "Hijacked" });
+    const bobPut = await bob.put("/api/projects/private-scene").send({ name: "Hijacked" });
     expect(bobPut.status).toBe(403);
 
-    const bobDelete = await request(app)
-      .delete("/api/projects/private-scene")
-      .set("x-owner-id", "owner-bob");
+    const bobDelete = await bob.delete("/api/projects/private-scene");
     expect(bobDelete.status).toBe(403);
   });
 
   it("rejects invalid transforms, hierarchy cycles, duplicate project IDs, and embedded binary blobs", async () => {
-    // Invalid scale = 0
-    const badScale = await request(app)
-      .post("/api/projects")
-      .send({
-        name: "Bad Scale",
-        scene: {
-          ...VALID_SCENE,
-          nodes: [{ ...VALID_SCENE.nodes[0]! }, { ...VALID_SCENE.nodes[1]!, scale: [0, 1, 1] }]
-        }
-      });
+    const alice = await createAuthenticatedAgent("Alice", "alice@example.com");
+
+    const badScale = await alice.post("/api/projects").send({
+      name: "Bad Scale",
+      scene: {
+        ...VALID_SCENE,
+        nodes: [{ ...VALID_SCENE.nodes[0]! }, { ...VALID_SCENE.nodes[1]!, scale: [0, 1, 1] }]
+      }
+    });
     expect(badScale.status).toBe(400);
     expect(badScale.body.error.code).toBe("VALIDATION_ERROR");
 
-    // Hierarchy cycle
-    const cycleRes = await request(app)
-      .post("/api/projects")
-      .send({
-        name: "Cycle Scene",
-        scene: {
-          ...VALID_SCENE,
-          nodes: [{ ...VALID_SCENE.nodes[0]!, parentId: "group-1" }]
-        }
-      });
+    const cycleRes = await alice.post("/api/projects").send({
+      name: "Cycle Scene",
+      scene: {
+        ...VALID_SCENE,
+        nodes: [{ ...VALID_SCENE.nodes[0]!, parentId: "group-1" }]
+      }
+    });
     expect(cycleRes.status).toBe(400);
     expect(cycleRes.body.error.code).toBe("INVALID_HIERARCHY");
 
-    // Embedded binary data URI
-    const binaryRes = await request(app).post("/api/projects").send({
+    const binaryRes = await alice.post("/api/projects").send({
       name: "Binary Blob Scene",
       description: "data:model/gltf-binary;base64,AAAA"
     });
     expect(binaryRes.status).toBe(400);
     expect(binaryRes.body.error.code).toBe("BINARY_ASSET_NOT_ALLOWED");
 
-    // Duplicate projectId conflict
-    await request(app).post("/api/projects").send({ projectId: "dup-id", name: "First" });
-    const dupRes = await request(app)
-      .post("/api/projects")
-      .send({ projectId: "dup-id", name: "Second" });
+    await alice.post("/api/projects").send({ projectId: "dup-id", name: "First" });
+    const dupRes = await alice.post("/api/projects").send({ projectId: "dup-id", name: "Second" });
     expect(dupRes.status).toBe(409);
     expect(dupRes.body.error.code).toBe("PROJECT_ALREADY_EXISTS");
   });
@@ -208,7 +201,6 @@ describe("Projects API & MongoDB persistence", () => {
     expect(res.status).toBe(503);
     expect(res.body.error.code).toBe("DATABASE_UNAVAILABLE");
 
-    // Reconnect for cleanliness
     await connectDatabase(mongoServer.getUri());
   });
 });

@@ -1,5 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { resolveOwnerContext } from "../../middleware/ownerContext.js";
+import { requireAuth } from "../../middleware/requireAuth.js";
 import { requireDatabase } from "../../middleware/requireDatabase.js";
 import { AppError } from "../../utils/appError.js";
 import {
@@ -17,14 +17,14 @@ import {
 
 export const projectsRouter = Router();
 
-projectsRouter.use(requireDatabase, resolveOwnerContext);
+projectsRouter.use(requireDatabase, requireAuth);
 
 function requireOwner(res: Response): string {
-  const ownerId = res.locals.ownerId;
-  if (typeof ownerId !== "string" || !ownerId) {
-    throw new AppError(401, "UNAUTHORIZED", "Owner context could not be resolved.");
+  const userId = res.locals.userId;
+  if (typeof userId !== "string" || !userId) {
+    throw new AppError(401, "UNAUTHORIZED", "Authentication required.");
   }
-  return ownerId;
+  return userId;
 }
 
 projectsRouter.get("/", async (_req: Request, res: Response, next: NextFunction) => {
