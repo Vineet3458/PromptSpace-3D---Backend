@@ -16,7 +16,12 @@ const rawEnvSchema = z.object({
   AI_PROVIDER: z.enum(["local", "ollama"]).default("local"),
   OLLAMA_BASE_URL: z.string().url().default("http://127.0.0.1:11434"),
   OLLAMA_MODEL: z.string().trim().min(1).default("llama3.2:3b"),
-  OLLAMA_API_KEY: z.string().trim().optional()
+  OLLAMA_API_KEY: z.string().trim().optional(),
+  REDIS_URL: z.string().trim().optional(),
+  JOB_QUEUE_MODE: z.enum(["auto", "bullmq", "memory"]).default("auto"),
+  JOB_ATTEMPTS: z.coerce.number().int().min(1).max(5).default(2),
+  JOB_BACKOFF_MS: z.coerce.number().int().min(100).max(60000).default(1500),
+  JOB_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(60000)
 });
 
 const parsed = rawEnvSchema.parse(process.env);

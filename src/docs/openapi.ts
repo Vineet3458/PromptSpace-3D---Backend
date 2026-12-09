@@ -180,6 +180,54 @@ export const openApiSpec = {
           "422": { description: "Untrusted AI output rejected by schema, lock, or safety checks" }
         }
       }
+    },
+    "/api/jobs/health": {
+      get: {
+        summary:
+          "Inspect active generation job queue backend (bullmq/memory) and retry/timeout policy",
+        responses: {
+          "200": { description: "Queue health and policy summary" }
+        }
+      }
+    },
+    "/api/jobs": {
+      get: {
+        summary:
+          "List persisted generation jobs owned by the caller (optionally filtered by sceneId)",
+        responses: {
+          "200": { description: "List of GenerationJobDto items" }
+        }
+      },
+      post: {
+        summary:
+          "Submit an asynchronous AI generation job with deduplication, retries, and timeout",
+        responses: {
+          "200": {
+            description: "Attached to an existing active duplicate job (deduplicated: true)"
+          },
+          "202": { description: "New generation job queued (deduplicated: false)" }
+        }
+      }
+    },
+    "/api/jobs/{jobId}": {
+      get: {
+        summary: "Fetch current status, metadata, result, or sanitized failure summary for a job",
+        responses: {
+          "200": { description: "GenerationJobDto" },
+          "403": { description: "Forbidden — job owned by another user" },
+          "404": { description: "Job not found" }
+        }
+      }
+    },
+    "/api/jobs/{jobId}/cancel": {
+      post: {
+        summary: "Cancel a queued or in-flight generation job owned by the caller",
+        responses: {
+          "200": { description: "Cancelled GenerationJobDto" },
+          "403": { description: "Forbidden — job owned by another user" },
+          "404": { description: "Job not found" }
+        }
+      }
     }
   },
   components: {

@@ -2,5 +2,7 @@ allowBuilds:
   "@scarf/scarf": false
   esbuild: true
   mongodb-memory-server: true
+  msgpackr-extract: false
+  redis-memory-server: true
 minimumReleaseAgeExclude:
   - mongoose@9.13.3
