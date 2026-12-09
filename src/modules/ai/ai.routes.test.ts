@@ -1,8 +1,10 @@
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../app.js";
+import { env } from "../../config/env.js";
 import { generateValidatedScenePlan } from "./ai.service.js";
 import type { ScenePlanProvider } from "./providers/aiProvider.js";
+import { OllamaScenePlanProvider } from "./providers/ollamaProvider.js";
 import type { ScenePlanContext } from "./scenePlan.schemas.js";
 
 const app = createApp();
@@ -139,4 +141,47 @@ describe("AI scene-plan API & provider abstraction", () => {
       )
     ).rejects.toMatchObject({ code: "AI_PLAN_UNSAFE_PAYLOAD" });
   });
+
+  it("sends Authorization Bearer token when OLLAMA_API_KEY is configured and safely validates Ollama output", async () => {
+    const prevKey = env.OLLAMA_API_KEY;
+    const prevUrl = env.OLLAMA_BASE_URL;
+    env.OLLAMA_API_KEY = "test-free-ollama-key";
+    env.OLLAMA_BASE_URL = "https://ollama.com";
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        message: {
+          content: JSON.stringify({
+            status: "ready",
+            intent: "add",
+            summary: "Add a potted plant from Ollama response.",
+            warnings: [],
+            actions: [{ type: "add", targetKind: "asset", assetId: "asset-potted-plant" }]
+          })
+        }
+      })
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const provider = new OllamaScenePlanProvider();
+      const raw = await provider.generateRawPlan("Add a plant", SCENE_CONTEXT);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const callArgs = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect(callArgs[0]).toBe("https://ollama.com/api/chat");
+      expect((callArgs[1].headers as Record<string, string>).Authorization).toBe(
+        "Bearer test-free-ollama-key"
+      );
+      expect(raw).toMatchObject({ status: "ready", intent: "add" });
+    } finally {
+      vi.unstubAllGlobals();
+      env.OLLAMA_API_KEY = prevKey;
+      env.OLLAMA_BASE_URL = prevUrl;
+    }
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });

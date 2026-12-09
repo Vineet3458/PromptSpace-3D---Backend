@@ -15,7 +15,8 @@ const rawEnvSchema = z.object({
   AUTH_COOKIE_NAME: z.string().trim().min(1).default("ps3d_session"),
   AI_PROVIDER: z.enum(["local", "ollama"]).default("local"),
   OLLAMA_BASE_URL: z.string().url().default("http://127.0.0.1:11434"),
-  OLLAMA_MODEL: z.string().trim().min(1).default("llama3.2:3b")
+  OLLAMA_MODEL: z.string().trim().min(1).default("llama3.2:3b"),
+  OLLAMA_API_KEY: z.string().trim().optional()
 });
 
 const parsed = rawEnvSchema.parse(process.env);

@@ -19,16 +19,23 @@ Allowed cameraPresets: ${KNOWN_CAMERA_PRESETS.join(", ")}.
 Never emit code, scripts, or unknown object types.`;
 
 /**
- * Optional local open-weight LLM adapter talking to Ollama's free local REST endpoint.
+ * Optional open-weight LLM adapter supporting both free local Ollama daemons
+ * (`http://127.0.0.1:11434`) and free-tier Ollama Cloud (`https://ollama.com` + `OLLAMA_API_KEY`).
  * All returned JSON is treated as untrusted and verified by validateUntrustedScenePlan.
  */
 export class OllamaScenePlanProvider implements ScenePlanProvider {
   readonly id = "ollama" as const;
 
   async generateRawPlan(prompt: string, sceneContext: ScenePlanContext): Promise<unknown> {
+    const apiKey = env.OLLAMA_API_KEY?.trim();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
+    };
+
     const response = await fetch(`${env.OLLAMA_BASE_URL.replace(/\/$/, "")}/api/chat`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         model: env.OLLAMA_MODEL,

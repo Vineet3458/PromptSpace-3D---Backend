@@ -17,6 +17,7 @@ aiRouter.get("/status", (_req, res) => {
     provider: env.AI_PROVIDER === "ollama" ? "ollama" : "local-heuristic",
     ollamaConfigured: env.AI_PROVIDER === "ollama",
     ollamaModel: env.OLLAMA_MODEL,
+    ollamaHasApiKey: Boolean(env.OLLAMA_API_KEY?.trim()),
     supportedActions: ["create", "add", "edit", "remove", "replace", "style"],
     knownPrimitives: KNOWN_PRIMITIVES,
     knownAssetIds: KNOWN_ASSET_IDS,
