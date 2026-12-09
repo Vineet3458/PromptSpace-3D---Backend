@@ -247,8 +247,14 @@ export const rawAiPlanOutputSchema = z.object({
   status: z.enum(["ready", "needs_clarification"]),
   intent: z.enum(["create", "add", "edit", "remove", "replace", "style", "clarify"]),
   summary: z.string().trim().min(1).max(400),
-  clarificationQuestion: z.string().trim().min(1).max(280).optional(),
-  warnings: z.array(z.string().trim().min(1).max(240)).max(8).default([]),
+  clarificationQuestion: z.preprocess(
+    (v) => (v === null || (typeof v === "string" && v.trim() === "") ? undefined : v),
+    z.string().trim().min(1).max(280).optional()
+  ),
+  warnings: z.preprocess(
+    (v) => (v === null || v === undefined ? [] : v),
+    z.array(z.string().trim().min(1).max(240)).max(8).default([])
+  ),
   actions: z.array(scenePlanActionSchema).max(20)
 });
 

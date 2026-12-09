@@ -4,6 +4,7 @@ import {
   createPlanId,
   SCENE_PLAN_SCHEMA_VERSION,
   validateUntrustedScenePlan,
+  type RawAiPlanOutput,
   type ScenePlanRequestDto,
   type ScenePlanResponseDto
 } from "./scenePlan.schemas.js";
@@ -16,7 +17,8 @@ const ollamaProvider = new OllamaScenePlanProvider();
 
 /**
  * Orchestrates structured AI scene-plan generation through a swappable provider abstraction,
- * enforces untrusted-output schema validation, and falls back to local heuristics if Ollama is offline.
+ * enforces untrusted-output schema validation, and falls back to local heuristics if Ollama
+ * is unreachable or returns an incomplete 3B schema response.
  */
 export async function generateValidatedScenePlan(
   request: ScenePlanRequestDto,
@@ -29,13 +31,21 @@ export async function generateValidatedScenePlan(
   let activeProviderId = primaryProvider.id;
   let fallbackUsed = false;
   let fallbackReason: string | undefined;
-  let rawCandidate: unknown;
+  let validated: RawAiPlanOutput;
 
   try {
-    rawCandidate = await primaryProvider.generateRawPlan(request.prompt, request.sceneContext);
+    const rawCandidate = await primaryProvider.generateRawPlan(
+      request.prompt,
+      request.sceneContext
+    );
+    validated = validateUntrustedScenePlan(rawCandidate, request.sceneContext);
   } catch (error) {
-    // Only fall back on transport/daemon errors when using the optional Ollama adapter.
-    if (overrideProvider || primaryProvider.id !== "ollama") {
+    const canFallbackToLocal =
+      !overrideProvider &&
+      primaryProvider.id === "ollama" &&
+      (!(error instanceof AppError) || error.code === "AI_PLAN_VALIDATION_FAILED");
+
+    if (!canFallbackToLocal) {
       throw error instanceof AppError
         ? error
         : new AppError(
@@ -48,13 +58,15 @@ export async function generateValidatedScenePlan(
     fallbackUsed = true;
     fallbackReason =
       error instanceof Error
-        ? `Ollama unavailable (${error.message}); fell back to local heuristic planner.`
-        : "Ollama unavailable; fell back to local heuristic planner.";
+        ? `Ollama fallback (${error.message}); used local heuristic planner.`
+        : "Ollama fallback triggered; used local heuristic planner.";
     activeProviderId = localProvider.id;
-    rawCandidate = await localProvider.generateRawPlan(request.prompt, request.sceneContext);
+    const localCandidate = await localProvider.generateRawPlan(
+      request.prompt,
+      request.sceneContext
+    );
+    validated = validateUntrustedScenePlan(localCandidate, request.sceneContext);
   }
-
-  const validated = validateUntrustedScenePlan(rawCandidate, request.sceneContext);
 
   return {
     status: validated.status,

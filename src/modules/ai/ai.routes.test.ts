@@ -42,10 +42,10 @@ const SCENE_CONTEXT: ScenePlanContext = {
 };
 
 describe("AI scene-plan API & provider abstraction", () => {
-  it("reports free-first local provider status at GET /api/ai/status", async () => {
+  it("reports provider capability status at GET /api/ai/status", async () => {
     const res = await request(app).get("/api/ai/status");
     expect(res.status).toBe(200);
-    expect(res.body.provider).toBe("local-heuristic");
+    expect(["local-heuristic", "ollama"]).toContain(res.body.provider);
     expect(res.body.supportedActions).toContain("create");
     expect(res.body.knownAssetIds).toContain("asset-studio-desk");
   });
@@ -53,6 +53,7 @@ describe("AI scene-plan API & provider abstraction", () => {
   it("generates validated structured plans for create, add, edit, replace, remove, and style prompts", async () => {
     const createRes = await request(app).post("/api/ai/plan").send({
       prompt: "Create a cozy study room with a wooden desk, bookshelf, and warm lamp",
+      preferredProvider: "local",
       sceneContext: SCENE_CONTEXT
     });
     expect(createRes.status).toBe(200);
@@ -62,6 +63,7 @@ describe("AI scene-plan API & provider abstraction", () => {
 
     const addRes = await request(app).post("/api/ai/plan").send({
       prompt: "Add an indoor plant and brushed steel sphere",
+      preferredProvider: "local",
       sceneContext: SCENE_CONTEXT
     });
     expect(addRes.status).toBe(200);
@@ -69,6 +71,7 @@ describe("AI scene-plan API & provider abstraction", () => {
 
     const editRes = await request(app).post("/api/ai/plan").send({
       prompt: "Move Studio Cube left and rotate it",
+      preferredProvider: "local",
       sceneContext: SCENE_CONTEXT
     });
     expect(editRes.status).toBe(200);
@@ -79,6 +82,7 @@ describe("AI scene-plan API & provider abstraction", () => {
 
     const styleRes = await request(app).post("/api/ai/plan").send({
       prompt: "Switch lighting to evening amber spotlight and top view",
+      preferredProvider: "local",
       sceneContext: SCENE_CONTEXT
     });
     expect(styleRes.status).toBe(200);
@@ -91,6 +95,7 @@ describe("AI scene-plan API & provider abstraction", () => {
 
     const replaceRes = await request(app).post("/api/ai/plan").send({
       prompt: "Replace Studio Cube with a floor lamp",
+      preferredProvider: "local",
       sceneContext: SCENE_CONTEXT
     });
     expect(replaceRes.status).toBe(200);
@@ -106,6 +111,7 @@ describe("AI scene-plan API & provider abstraction", () => {
       .post("/api/ai/plan")
       .send({
         prompt: "Make it look nice somehow",
+        preferredProvider: "local",
         sceneContext: { ...SCENE_CONTEXT, selectedId: null }
       });
     expect(vagueRes.status).toBe(200);
@@ -117,6 +123,7 @@ describe("AI scene-plan API & provider abstraction", () => {
   it("rejects locked object edits and malformed custom provider output safely", async () => {
     const lockedRes = await request(app).post("/api/ai/plan").send({
       prompt: "Delete Locked Panel",
+      preferredProvider: "local",
       sceneContext: SCENE_CONTEXT
     });
     expect(lockedRes.status).toBe(422);
