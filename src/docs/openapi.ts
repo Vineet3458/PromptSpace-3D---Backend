@@ -160,6 +160,26 @@ export const openApiSpec = {
           "404": { description: "Project not found" }
         }
       }
+    },
+    "/api/ai/status": {
+      get: {
+        summary:
+          "Get active AI planner provider, fallback mode, and allowed scene-plan capabilities",
+        responses: {
+          "200": { description: "AI provider capability summary" }
+        }
+      }
+    },
+    "/api/ai/plan": {
+      post: {
+        summary:
+          "Convert a natural-language prompt into a schema-validated structured 3D scene plan preview",
+        responses: {
+          "200": { description: "Validated ScenePlanResponseDto (ready or needs_clarification)" },
+          "400": { description: "Invalid prompt request" },
+          "422": { description: "Untrusted AI output rejected by schema, lock, or safety checks" }
+        }
+      }
     }
   },
   components: {

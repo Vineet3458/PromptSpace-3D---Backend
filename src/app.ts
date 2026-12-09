@@ -7,6 +7,7 @@ import { openApiSpec } from "./docs/openapi.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { notFoundHandler } from "./middleware/notFound.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
+import { aiRouter } from "./modules/ai/ai.routes.js";
 import { projectsRouter } from "./modules/projects/project.routes.js";
 import { healthRouter } from "./routes/health.js";
 
@@ -26,6 +27,7 @@ export function createApp(): Express {
   app.use("/api", healthRouter);
   app.use("/api/auth", authRouter);
   app.use("/api/projects", projectsRouter);
+  app.use("/api/ai", aiRouter);
   app.get("/api/docs.json", (_req, res) => {
     res.status(200).json(openApiSpec);
   });
