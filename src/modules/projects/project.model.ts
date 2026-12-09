@@ -66,4 +66,6 @@ ProjectSchema.index({ ownerId: 1, updatedAt: -1 });
 
 export type ProjectDocumentType = InferSchemaType<typeof ProjectSchema>;
 
-export const ProjectModel = mongoose.models.Project ?? mongoose.model("Project", ProjectSchema);
+export const ProjectModel: mongoose.Model<ProjectDocumentType> =
+  (mongoose.models.Project as mongoose.Model<ProjectDocumentType> | undefined) ??
+  mongoose.model<ProjectDocumentType>("Project", ProjectSchema);

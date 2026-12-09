@@ -9,7 +9,7 @@ const OWNER_ID_PATTERN = /^[a-zA-Z0-9._:-]{1,64}$/;
  * Reads optional `x-owner-id` header for local multi-owner testing, defaulting to `DEFAULT_OWNER_ID`.
  * Replaced by verified JWT/session authentication in Step 7.
  */
-export function resolveOwnerContext(req: Request, _res: Response, next: NextFunction): void {
+export function resolveOwnerContext(req: Request, res: Response, next: NextFunction): void {
   const headerOwner = req.header("x-owner-id")?.trim();
 
   if (headerOwner !== undefined && headerOwner.length > 0) {
@@ -23,11 +23,11 @@ export function resolveOwnerContext(req: Request, _res: Response, next: NextFunc
       );
       return;
     }
-    req.ownerId = headerOwner;
+    res.locals.ownerId = headerOwner;
     next();
     return;
   }
 
-  req.ownerId = env.DEFAULT_OWNER_ID;
+  res.locals.ownerId = env.DEFAULT_OWNER_ID;
   next();
 }

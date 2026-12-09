@@ -91,6 +91,7 @@ function toProjectDetail(
   doc: ProjectDocumentType & { createdAt?: Date; updatedAt?: Date }
 ): ProjectDetailDto {
   const scene = toSceneDto(doc.scene);
+  const fallbackIso = scene.updatedAt ?? new Date().toISOString();
   return {
     projectId: doc.projectId,
     ownerId: doc.ownerId,
@@ -100,8 +101,8 @@ function toProjectDetail(
     objectCount: scene.nodes.length,
     starterMode: scene.starterMode,
     schemaVersion: scene.schemaVersion,
-    createdAt: doc.createdAt ? doc.createdAt.toISOString() : scene.updatedAt,
-    updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : scene.updatedAt,
+    createdAt: doc.createdAt ? doc.createdAt.toISOString() : fallbackIso,
+    updatedAt: doc.updatedAt ? doc.updatedAt.toISOString() : fallbackIso,
     scene
   };
 }
@@ -167,7 +168,7 @@ export async function createProject(
   });
 
   return toProjectDetail(
-    created.toObject() as ProjectDocumentType & { createdAt?: Date; updatedAt?: Date }
+    created.toObject() as unknown as ProjectDocumentType & { createdAt?: Date; updatedAt?: Date }
   );
 }
 

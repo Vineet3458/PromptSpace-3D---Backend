@@ -19,16 +19,17 @@ export const projectsRouter = Router();
 
 projectsRouter.use(requireDatabase, resolveOwnerContext);
 
-function requireOwner(req: Request): string {
-  if (!req.ownerId) {
+function requireOwner(res: Response): string {
+  const ownerId = res.locals.ownerId;
+  if (typeof ownerId !== "string" || !ownerId) {
     throw new AppError(401, "UNAUTHORIZED", "Owner context could not be resolved.");
   }
-  return req.ownerId;
+  return ownerId;
 }
 
-projectsRouter.get("/", async (req: Request, res: Response, next: NextFunction) => {
+projectsRouter.get("/", async (_req: Request, res: Response, next: NextFunction) => {
   try {
-    const ownerId = requireOwner(req);
+    const ownerId = requireOwner(res);
     const projects = await listProjectsByOwner(ownerId);
     res.status(200).json({ projects });
   } catch (error) {
@@ -38,7 +39,7 @@ projectsRouter.get("/", async (req: Request, res: Response, next: NextFunction) 
 
 projectsRouter.post("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const ownerId = requireOwner(req);
+    const ownerId = requireOwner(res);
     const body = createProjectSchema.parse(req.body);
     const project = await createProject(ownerId, body, req.body);
     res.status(201).json({ project });
@@ -49,7 +50,7 @@ projectsRouter.post("/", async (req: Request, res: Response, next: NextFunction)
 
 projectsRouter.get("/:projectId", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const ownerId = requireOwner(req);
+    const ownerId = requireOwner(res);
     const { projectId } = projectIdParamSchema.parse(req.params);
     const project = await getProjectById(projectId, ownerId);
     res.status(200).json({ project });
@@ -60,7 +61,7 @@ projectsRouter.get("/:projectId", async (req: Request, res: Response, next: Next
 
 projectsRouter.put("/:projectId", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const ownerId = requireOwner(req);
+    const ownerId = requireOwner(res);
     const { projectId } = projectIdParamSchema.parse(req.params);
     const body = updateProjectSchema.parse(req.body);
     const project = await updateProjectById(projectId, ownerId, body, req.body);
@@ -72,7 +73,7 @@ projectsRouter.put("/:projectId", async (req: Request, res: Response, next: Next
 
 projectsRouter.delete("/:projectId", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const ownerId = requireOwner(req);
+    const ownerId = requireOwner(res);
     const { projectId } = projectIdParamSchema.parse(req.params);
     await deleteProjectById(projectId, ownerId);
     res.status(200).json({ deleted: true, projectId });
