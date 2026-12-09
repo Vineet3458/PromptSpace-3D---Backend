@@ -4,5 +4,6 @@ export interface HealthResponse {
   status: "ok";
   service: string;
   version: string;
+  database: "connected" | "disconnected";
   timestamp: string;
 }
