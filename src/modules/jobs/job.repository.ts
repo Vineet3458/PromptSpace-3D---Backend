@@ -1,7 +1,13 @@
 import { isDatabaseConnected } from "../../config/database.js";
 import type { ScenePlanResponseDto } from "../ai/scenePlan.schemas.js";
+import type { Generated3dAssetDto } from "../generation3d/generation3d.model.js";
 import { GenerationJobModel, toGenerationJobDto } from "./job.model.js";
-import type { GenerationJobDto, GenerationJobKind, GenerationJobStatus } from "./job.schemas.js";
+import type {
+  GenerationJobDto,
+  GenerationJobKind,
+  GenerationJobProviderId,
+  GenerationJobStatus
+} from "./job.schemas.js";
 
 export interface CreateJobRecordInput {
   jobId: string;
@@ -10,19 +16,20 @@ export interface CreateJobRecordInput {
   dedupKey: string;
   kind: GenerationJobKind;
   prompt: string;
-  provider: "local-heuristic" | "ollama";
+  provider: GenerationJobProviderId;
   queueBackend: "bullmq" | "memory";
   maxAttempts: number;
   timeoutMs: number;
 }
 
 export interface UpdateJobRecordPatch {
-  provider?: "local-heuristic" | "ollama";
+  provider?: GenerationJobProviderId;
   status?: GenerationJobStatus;
   progress?: number;
   stage?: string;
   attempt?: number;
   result?: ScenePlanResponseDto;
+  generatedAsset?: Generated3dAssetDto;
   errorSummary?: string;
   errorCode?: string;
   startedAt?: Date;
@@ -175,6 +182,7 @@ export async function updateJobRecord(
     ...(patch.stage !== undefined ? { stage: patch.stage } : {}),
     ...(patch.attempt !== undefined ? { attempt: patch.attempt } : {}),
     ...(patch.result !== undefined ? { result: patch.result } : {}),
+    ...(patch.generatedAsset !== undefined ? { generatedAsset: patch.generatedAsset } : {}),
     ...(patch.errorSummary !== undefined ? { errorSummary: patch.errorSummary } : {}),
     ...(patch.errorCode !== undefined ? { errorCode: patch.errorCode } : {}),
     ...(patch.startedAt !== undefined ? { startedAt: patch.startedAt.toISOString() } : {}),

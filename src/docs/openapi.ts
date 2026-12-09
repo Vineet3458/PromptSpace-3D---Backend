@@ -228,6 +228,31 @@ export const openApiSpec = {
           "404": { description: "Job not found" }
         }
       }
+    },
+    "/api/3d/status": {
+      get: {
+        summary: "Get Step 13 free 3D generation provider and object storage capabilities",
+        responses: {
+          "200": { description: "Provider, mode, Hugging Face Space, and storage backend summary" }
+        }
+      }
+    },
+    "/api/3d/assets": {
+      get: {
+        summary: "List generated normalized GLB asset metadata owned by the caller",
+        responses: {
+          "200": { description: "Array of Generated3dAssetDto metadata entries" }
+        }
+      }
+    },
+    "/api/3d/assets/{fileName}": {
+      get: {
+        summary: "Stream a generated normalized .glb binary from object storage",
+        responses: {
+          "200": { description: "Binary model/gltf-binary (.glb) payload" },
+          "404": { description: "Asset metadata or stored object not found" }
+        }
+      }
     }
   },
   components: {

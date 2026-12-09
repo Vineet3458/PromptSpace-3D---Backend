@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { z } from "zod";
 import { AppError } from "../../utils/appError.js";
 import { scenePlanRequestSchema, type ScenePlanResponseDto } from "../ai/scenePlan.schemas.js";
+import type { Generated3dAssetDto } from "../generation3d/generation3d.model.js";
 
 export const JOB_STATUSES = ["queued", "processing", "succeeded", "failed", "cancelled"] as const;
 export type GenerationJobStatus = (typeof JOB_STATUSES)[number];
@@ -11,15 +12,36 @@ export const ACTIVE_JOB_STATUSES: ReadonlySet<GenerationJobStatus> = new Set([
   "processing"
 ]);
 
-export const JOB_KINDS = ["ai-scene-plan"] as const;
+export const JOB_KINDS = ["ai-scene-plan", "generate-3d-asset"] as const;
 export type GenerationJobKind = (typeof JOB_KINDS)[number];
 
-export const enqueueGenerationJobSchema = z.object({
-  kind: z.enum(JOB_KINDS).default("ai-scene-plan"),
-  prompt: scenePlanRequestSchema.shape.prompt,
-  preferredProvider: scenePlanRequestSchema.shape.preferredProvider,
-  sceneContext: scenePlanRequestSchema.shape.sceneContext
-});
+export const JOB_PROVIDERS = [
+  "local-heuristic",
+  "ollama",
+  "huggingface-gradio",
+  "procedural-glb"
+] as const;
+export type GenerationJobProviderId = (typeof JOB_PROVIDERS)[number];
+
+export const enqueueGenerationJobSchema = z
+  .object({
+    kind: z.enum(JOB_KINDS).default("ai-scene-plan"),
+    prompt: scenePlanRequestSchema.shape.prompt,
+    preferredProvider: scenePlanRequestSchema.shape.preferredProvider,
+    mode: z.enum(["text-to-3d", "image-to-3d"]).optional(),
+    imageDataUrl: z.string().trim().max(5_800_000).optional(),
+    sceneContext: scenePlanRequestSchema.shape.sceneContext
+  })
+  .refine(
+    (data) =>
+      data.kind !== "generate-3d-asset" ||
+      data.mode !== "image-to-3d" ||
+      Boolean(data.imageDataUrl),
+    {
+      message: "A reference image is required for image-to-3d generation.",
+      path: ["imageDataUrl"]
+    }
+  );
 export type EnqueueGenerationJobDto = z.infer<typeof enqueueGenerationJobSchema>;
 
 export const sceneJobsQuerySchema = z.object({
@@ -32,7 +54,7 @@ export interface GenerationJobDto {
   sceneId: string;
   kind: GenerationJobKind;
   prompt: string;
-  provider: "local-heuristic" | "ollama";
+  provider: GenerationJobProviderId;
   queueBackend: "bullmq" | "memory";
   status: GenerationJobStatus;
   progress: number;
@@ -41,6 +63,7 @@ export interface GenerationJobDto {
   maxAttempts: number;
   timeoutMs: number;
   result?: ScenePlanResponseDto;
+  generatedAsset?: Generated3dAssetDto;
   errorSummary?: string;
   errorCode?: string;
   createdAt: string;
@@ -60,14 +83,21 @@ export function computeJobDedupKey(input: {
   kind: GenerationJobKind;
   prompt: string;
   preferredProvider?: "local" | "ollama";
+  mode?: "text-to-3d" | "image-to-3d";
+  imageDataUrl?: string;
 }): string {
   const normalizedPrompt = input.prompt.trim().replace(/\s+/g, " ").toLowerCase();
+  const imageHash = input.imageDataUrl
+    ? crypto.createHash("sha256").update(input.imageDataUrl).digest("hex").slice(0, 16)
+    : "none";
   const payload = JSON.stringify({
     ownerKey: input.ownerKey,
     sceneId: input.sceneId,
     kind: input.kind,
     prompt: normalizedPrompt,
-    preferredProvider: input.preferredProvider ?? "default"
+    preferredProvider: input.preferredProvider ?? "default",
+    mode: input.mode ?? "default",
+    imageHash
   });
   return crypto.createHash("sha256").update(payload).digest("hex");
 }
@@ -79,7 +109,16 @@ const SAFE_APP_ERROR_CODES = new Set([
   "AI_PLAN_VALIDATION_FAILED",
   "JOB_TIMEOUT",
   "JOB_CANCELLED",
-  "AI_PROVIDER_UNAVAILABLE"
+  "AI_PROVIDER_UNAVAILABLE",
+  "INVALID_REFERENCE_IMAGE",
+  "REFERENCE_IMAGE_TOO_LARGE",
+  "MISSING_REFERENCE_IMAGE",
+  "INVALID_GLB_FILE",
+  "INVALID_GLB_HEADER",
+  "GLB_FILE_TOO_LARGE",
+  "HF_QUOTA_EXCEEDED",
+  "HF_PROVIDER_UNAVAILABLE",
+  "OBJECT_STORAGE_UNAVAILABLE"
 ]);
 
 function scrubSensitivePatterns(message: string): string {

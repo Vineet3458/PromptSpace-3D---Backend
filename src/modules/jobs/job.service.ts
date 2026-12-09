@@ -3,10 +3,14 @@ import { emitJobStatusUpdate } from "../../sockets/jobSocket.js";
 import { AppError } from "../../utils/appError.js";
 import { generateValidatedScenePlan } from "../ai/ai.service.js";
 import type { ScenePlanRequestDto, ScenePlanResponseDto } from "../ai/scenePlan.schemas.js";
+import type { Generated3dAssetDto } from "../generation3d/generation3d.model.js";
+import { generateNormalized3dAsset } from "../generation3d/generation3d.service.js";
+import type { Generation3dMode } from "../generation3d/providers/model3dProvider.js";
 import {
   createUnrecoverableJobError,
   generationQueueManager,
   type JobAttemptContext,
+  type QueuedJobTaskPayload,
   type QueueRuntimeOptions
 } from "./job.queue.js";
 import {
@@ -27,26 +31,42 @@ import {
 } from "./job.schemas.js";
 
 export type JobPlanRunner = (request: ScenePlanRequestDto) => Promise<ScenePlanResponseDto>;
+export type Job3dAssetRunner = (input: {
+  ownerKey: string;
+  sceneId: string;
+  mode: Generation3dMode;
+  prompt: string;
+  imageDataUrl?: string;
+  signal?: AbortSignal;
+}) => Promise<Generated3dAssetDto>;
 
 export interface JobServiceInitOptions extends QueueRuntimeOptions {
   timeoutMs?: number;
   planRunner?: JobPlanRunner;
+  asset3dRunner?: Job3dAssetRunner;
 }
 
 const NON_RETRYABLE_CODES = new Set([
   "AI_PLAN_TARGET_LOCKED",
   "AI_PLAN_UNSAFE_PAYLOAD",
   "AI_PLAN_INVALID_REFERENCE",
-  "JOB_CANCELLED"
+  "JOB_CANCELLED",
+  "MISSING_REFERENCE_IMAGE",
+  "INVALID_REFERENCE_IMAGE",
+  "REFERENCE_IMAGE_TOO_LARGE",
+  "INVALID_GLB_FILE",
+  "INVALID_GLB_HEADER",
+  "GLB_FILE_TOO_LARGE"
 ]);
 
-const jobPayloads = new Map<string, ScenePlanRequestDto>();
+const jobPayloads = new Map<string, QueuedJobTaskPayload>();
 const cancelledJobIds = new Set<string>();
 const inFlightControllers = new Map<string, AbortController>();
 
 let configuredTimeoutMs = env.JOB_TIMEOUT_MS;
 let configuredMaxAttempts = env.JOB_ATTEMPTS;
 let configuredPlanRunner: JobPlanRunner = (request) => generateValidatedScenePlan(request);
+let configuredAsset3dRunner: Job3dAssetRunner = (input) => generateNormalized3dAsset(input);
 
 async function runWithTimeoutAndAbort<T>(
   work: () => Promise<T>,
@@ -111,8 +131,8 @@ async function processGenerationAttempt(context: JobAttemptContext): Promise<voi
     throw createUnrecoverableJobError("Job record missing or already cancelled.");
   }
 
-  const request = context.request ?? jobPayloads.get(jobId);
-  if (!request) {
+  const task = context.task ?? jobPayloads.get(jobId);
+  if (!task) {
     const failed = await updateJobRecord(jobId, {
       status: "failed",
       progress: 100,
@@ -126,15 +146,23 @@ async function processGenerationAttempt(context: JobAttemptContext): Promise<voi
   }
 
   const providerLabel =
-    stored.dto.provider === "ollama" ? `Ollama (${env.OLLAMA_MODEL})` : "Local Heuristic";
+    stored.dto.provider === "ollama"
+      ? `Ollama (${env.OLLAMA_MODEL})`
+      : stored.dto.provider === "huggingface-gradio"
+        ? "Free HF 3D Spaces"
+        : stored.dto.provider === "procedural-glb"
+          ? "Procedural GLB"
+          : "Local Heuristic";
   const processingUpdate = await updateJobRecord(jobId, {
     status: "processing",
     attempt,
-    progress: 30,
+    progress: 28,
     stage:
       attempt > 1
         ? `Retrying generation (attempt ${attempt}/${maxAttempts}) with ${providerLabel}...`
-        : `Interpreting prompt with ${providerLabel}...`,
+        : task.kind === "generate-3d-asset"
+          ? `Generating ${task.mode} mesh via ${providerLabel}...`
+          : `Interpreting prompt with ${providerLabel}...`,
     ...(attempt === 1 ? { startedAt: new Date() } : {})
   });
   if (processingUpdate) {
@@ -145,39 +173,82 @@ async function processGenerationAttempt(context: JobAttemptContext): Promise<voi
   inFlightControllers.set(jobId, controller);
 
   try {
-    const midUpdate = await updateJobRecord(jobId, {
-      progress: 65,
-      stage: "Validating structured 3D scene instructions..."
-    });
-    if (midUpdate) {
-      emitJobStatusUpdate(ownerKey, midUpdate.dto);
-    }
+    if (task.kind === "generate-3d-asset") {
+      const midUpdate = await updateJobRecord(jobId, {
+        progress: 65,
+        stage: "Validating, normalizing GLB & writing to object storage..."
+      });
+      if (midUpdate) {
+        emitJobStatusUpdate(ownerKey, midUpdate.dto);
+      }
 
-    const result = await runWithTimeoutAndAbort(
-      () => configuredPlanRunner(request),
-      stored.dto.timeoutMs,
-      controller
-    );
+      const generatedAsset = await runWithTimeoutAndAbort(
+        () =>
+          configuredAsset3dRunner({
+            ownerKey,
+            sceneId: task.sceneId,
+            mode: task.mode,
+            prompt: task.prompt,
+            imageDataUrl: task.imageDataUrl,
+            signal: controller.signal
+          }),
+        stored.dto.timeoutMs,
+        controller
+      );
 
-    if (cancelledJobIds.has(jobId)) {
-      throw createUnrecoverableJobError("Job cancelled while waiting for AI response.");
-    }
+      if (cancelledJobIds.has(jobId)) {
+        throw createUnrecoverableJobError("Job cancelled while storing generated GLB.");
+      }
 
-    const doneUpdate = await updateJobRecord(jobId, {
-      status: "succeeded",
-      provider: result.provider,
-      progress: 100,
-      stage:
-        result.status === "needs_clarification"
-          ? "Clarification needed from user"
-          : "Scene plan ready to apply",
-      result,
-      completedAt: new Date()
-    });
-    if (doneUpdate) {
-      emitJobStatusUpdate(ownerKey, doneUpdate.dto);
+      const doneUpdate = await updateJobRecord(jobId, {
+        status: "succeeded",
+        provider: generatedAsset.provider,
+        progress: 100,
+        stage: generatedAsset.fallbackUsed
+          ? "Generated normalized GLB via offline fallback"
+          : "Generated normalized GLB asset ready",
+        generatedAsset,
+        completedAt: new Date()
+      });
+      if (doneUpdate) {
+        emitJobStatusUpdate(ownerKey, doneUpdate.dto);
+      }
+      jobPayloads.delete(jobId);
+    } else {
+      const midUpdate = await updateJobRecord(jobId, {
+        progress: 65,
+        stage: "Validating structured 3D scene instructions..."
+      });
+      if (midUpdate) {
+        emitJobStatusUpdate(ownerKey, midUpdate.dto);
+      }
+
+      const result = await runWithTimeoutAndAbort(
+        () => configuredPlanRunner(task.planRequest),
+        stored.dto.timeoutMs,
+        controller
+      );
+
+      if (cancelledJobIds.has(jobId)) {
+        throw createUnrecoverableJobError("Job cancelled while waiting for AI response.");
+      }
+
+      const doneUpdate = await updateJobRecord(jobId, {
+        status: "succeeded",
+        provider: result.provider,
+        progress: 100,
+        stage:
+          result.status === "needs_clarification"
+            ? "Clarification needed from user"
+            : "Scene plan ready to apply",
+        result,
+        completedAt: new Date()
+      });
+      if (doneUpdate) {
+        emitJobStatusUpdate(ownerKey, doneUpdate.dto);
+      }
+      jobPayloads.delete(jobId);
     }
-    jobPayloads.delete(jobId);
   } catch (error) {
     if (cancelledJobIds.has(jobId) || (error instanceof Error && error.name === "AbortError")) {
       const latest = await findJobById(jobId);
@@ -242,6 +313,7 @@ export async function initGenerationJobs(
   configuredTimeoutMs = options.timeoutMs ?? env.JOB_TIMEOUT_MS;
   configuredMaxAttempts = options.attempts ?? env.JOB_ATTEMPTS;
   configuredPlanRunner = options.planRunner ?? ((request) => generateValidatedScenePlan(request));
+  configuredAsset3dRunner = options.asset3dRunner ?? ((input) => generateNormalized3dAsset(input));
 
   cancelledJobIds.clear();
   for (const controller of inFlightControllers.values()) {
@@ -304,7 +376,9 @@ export async function enqueueGenerationJob(
     sceneId: input.sceneContext.sceneId,
     kind: input.kind,
     prompt: input.prompt,
-    preferredProvider: input.preferredProvider
+    preferredProvider: input.preferredProvider,
+    mode: input.mode,
+    imageDataUrl: input.imageDataUrl
   });
 
   const existingDuplicate = await findActiveDuplicateJob(ownerKey, dedupKey);
@@ -312,13 +386,33 @@ export async function enqueueGenerationJob(
     return { job: existingDuplicate, deduplicated: true };
   }
 
-  const chosenProvider = input.preferredProvider ?? env.AI_PROVIDER;
   const jobId = createGenerationJobId();
-  const planRequest: ScenePlanRequestDto = {
-    prompt: input.prompt,
-    preferredProvider: input.preferredProvider,
-    sceneContext: input.sceneContext
-  };
+  let task: QueuedJobTaskPayload;
+  let initialProvider: "local-heuristic" | "ollama" | "huggingface-gradio" | "procedural-glb";
+
+  if (input.kind === "generate-3d-asset") {
+    const mode = input.mode ?? "text-to-3d";
+    task = {
+      kind: "generate-3d-asset",
+      mode,
+      prompt: input.prompt,
+      sceneId: input.sceneContext.sceneId,
+      imageDataUrl: input.imageDataUrl
+    };
+    initialProvider =
+      env.MODEL_3D_PROVIDER === "procedural" ? "procedural-glb" : "huggingface-gradio";
+  } else {
+    const chosenProvider = input.preferredProvider ?? env.AI_PROVIDER;
+    task = {
+      kind: "ai-scene-plan",
+      planRequest: {
+        prompt: input.prompt,
+        preferredProvider: input.preferredProvider,
+        sceneContext: input.sceneContext
+      }
+    };
+    initialProvider = chosenProvider === "ollama" ? "ollama" : "local-heuristic";
+  }
 
   const created = await createJobRecord({
     jobId,
@@ -327,19 +421,19 @@ export async function enqueueGenerationJob(
     dedupKey,
     kind: input.kind,
     prompt: input.prompt,
-    provider: chosenProvider === "ollama" ? "ollama" : "local-heuristic",
+    provider: initialProvider,
     queueBackend: generationQueueManager.getBackend(),
     maxAttempts: configuredMaxAttempts,
     timeoutMs: configuredTimeoutMs
   });
 
-  jobPayloads.set(jobId, planRequest);
+  jobPayloads.set(jobId, task);
   emitJobStatusUpdate(ownerKey, created);
 
   await generationQueueManager.enqueue({
     jobId,
     ownerKey,
-    request: planRequest
+    task
   });
 
   return { job: created, deduplicated: false };

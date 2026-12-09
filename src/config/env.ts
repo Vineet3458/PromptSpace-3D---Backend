@@ -21,7 +21,24 @@ const rawEnvSchema = z.object({
   JOB_QUEUE_MODE: z.enum(["auto", "bullmq", "memory"]).default("auto"),
   JOB_ATTEMPTS: z.coerce.number().int().min(1).max(5).default(2),
   JOB_BACKOFF_MS: z.coerce.number().int().min(100).max(60000).default(1500),
-  JOB_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(60000)
+  JOB_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(60000),
+  PUBLIC_SERVER_URL: z.string().url().optional(),
+  MODEL_3D_PROVIDER: z.enum(["auto", "huggingface", "procedural"]).default("auto"),
+  HF_TOKEN: z.string().trim().optional(),
+  HF_TEXT_TO_3D_SPACE: z.string().trim().min(1).default("tencent/Hunyuan3D-2.1"),
+  HF_IMAGE_TO_3D_SPACE: z.string().trim().min(1).default("stabilityai/TripoSR"),
+  HF_3D_FALLBACK_LOCAL: z
+    .enum(["true", "false"])
+    .default("true")
+    .transform((v) => v === "true"),
+  OBJECT_STORAGE_MODE: z.enum(["auto", "s3", "local"]).default("auto"),
+  OBJECT_STORAGE_DIR: z.string().trim().min(1).default("./storage/objects"),
+  OBJECT_STORAGE_BUCKET: z.string().trim().min(1).default("promptspace-assets"),
+  OBJECT_STORAGE_ENDPOINT: z.string().trim().optional(),
+  OBJECT_STORAGE_REGION: z.string().trim().min(1).default("us-east-1"),
+  OBJECT_STORAGE_ACCESS_KEY: z.string().trim().optional(),
+  OBJECT_STORAGE_SECRET_KEY: z.string().trim().optional(),
+  MAX_GENERATED_GLB_MB: z.coerce.number().finite().min(1).max(100).default(25)
 });
 
 const parsed = rawEnvSchema.parse(process.env);

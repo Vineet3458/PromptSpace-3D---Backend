@@ -1,6 +1,7 @@
 import mongoose, { Schema, type InferSchemaType } from "mongoose";
 import type { ScenePlanResponseDto } from "../ai/scenePlan.schemas.js";
-import { JOB_KINDS, JOB_STATUSES, type GenerationJobDto } from "./job.schemas.js";
+import type { Generated3dAssetDto } from "../generation3d/generation3d.model.js";
+import { JOB_KINDS, JOB_PROVIDERS, JOB_STATUSES, type GenerationJobDto } from "./job.schemas.js";
 
 const generationJobSchema = new Schema(
   {
@@ -41,7 +42,7 @@ const generationJobSchema = new Schema(
     },
     provider: {
       type: String,
-      enum: ["local-heuristic", "ollama"],
+      enum: JOB_PROVIDERS,
       required: true
     },
     queueBackend: {
@@ -85,6 +86,10 @@ const generationJobSchema = new Schema(
       min: 1000
     },
     result: {
+      type: Schema.Types.Mixed,
+      default: undefined
+    },
+    generatedAsset: {
       type: Schema.Types.Mixed,
       default: undefined
     },
@@ -140,6 +145,7 @@ export function toGenerationJobDto(doc: GenerationJobDocument): GenerationJobDto
     maxAttempts: doc.maxAttempts,
     timeoutMs: doc.timeoutMs,
     ...(doc.result ? { result: doc.result as ScenePlanResponseDto } : {}),
+    ...(doc.generatedAsset ? { generatedAsset: doc.generatedAsset as Generated3dAssetDto } : {}),
     ...(doc.errorSummary ? { errorSummary: doc.errorSummary } : {}),
     ...(doc.errorCode ? { errorCode: doc.errorCode } : {}),
     createdAt:

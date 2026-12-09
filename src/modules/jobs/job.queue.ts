@@ -3,17 +3,31 @@ import { Redis } from "ioredis";
 import { env } from "../../config/env.js";
 
 import type { ScenePlanRequestDto } from "../ai/scenePlan.schemas.js";
+import type { Generation3dMode } from "../generation3d/providers/model3dProvider.js";
+
+export type QueuedJobTaskPayload =
+  | {
+      kind: "ai-scene-plan";
+      planRequest: ScenePlanRequestDto;
+    }
+  | {
+      kind: "generate-3d-asset";
+      mode: Generation3dMode;
+      prompt: string;
+      sceneId: string;
+      imageDataUrl?: string;
+    };
 
 export interface EnqueuedJobPayload {
   jobId: string;
   ownerKey: string;
-  request?: ScenePlanRequestDto;
+  task?: QueuedJobTaskPayload;
 }
 
 export interface JobAttemptContext {
   jobId: string;
   ownerKey: string;
-  request?: ScenePlanRequestDto;
+  task?: QueuedJobTaskPayload;
   attempt: number;
   maxAttempts: number;
 }
@@ -141,7 +155,7 @@ export class GenerationQueueManager {
             await this.processor({
               jobId: job.data.jobId,
               ownerKey: job.data.ownerKey,
-              request: job.data.request,
+              task: job.data.task,
               attempt,
               maxAttempts
             });
@@ -203,7 +217,7 @@ export class GenerationQueueManager {
         await this.processor({
           jobId: payload.jobId,
           ownerKey: payload.ownerKey,
-          request: payload.request,
+          task: payload.task,
           attempt,
           maxAttempts: this.attempts
         });
