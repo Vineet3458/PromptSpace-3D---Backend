@@ -82,6 +82,20 @@ function toSceneDto(scene: ProjectDocumentType["scene"]): ScenePayloadDto {
         } satisfies SceneNodeDto;
       }
 
+      if (node.kind === "asset" && node.assetId && node.modelUrl) {
+        return {
+          ...base,
+          kind: "asset",
+          assetId: node.assetId,
+          modelUrl: node.modelUrl,
+          format: node.format ?? "glb",
+          dimensions: node.dimensions ?? "1m × 1m × 1m",
+          source: node.source ?? "PromptSpace 3D Starter Pack",
+          license: node.license ?? "CC0-1.0",
+          attribution: node.attribution ?? "CC0 1.0 Universal"
+        } satisfies SceneNodeDto;
+      }
+
       return { ...base, kind: "group" } satisfies SceneNodeDto;
     })
   };

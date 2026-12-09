@@ -195,6 +195,70 @@ describe("Projects API & authenticated MongoDB persistence", () => {
     expect(dupRes.body.error.code).toBe("PROJECT_ALREADY_EXISTS");
   });
 
+  it("persists and restores GLB asset nodes with license and source metadata", async () => {
+    const alice = await createAuthenticatedAgent("Alice", "alice@example.com");
+
+    const createRes = await alice.post("/api/projects").send({
+      projectId: "asset-studio",
+      name: "Asset Studio",
+      scene: {
+        schemaVersion: 1,
+        starterMode: "sample-room",
+        selectedId: "asset-desk-1",
+        nodes: [
+          {
+            id: "asset-desk-1",
+            name: "Modular Studio Desk",
+            kind: "asset",
+            parentId: null,
+            visible: true,
+            locked: false,
+            position: [1, 0, 2],
+            rotation: [0, 0.5, 0],
+            scale: [1, 1, 1],
+            assetId: "asset-studio-desk",
+            modelUrl: "/assets/models/studio-desk.glb",
+            format: "glb",
+            dimensions: "1.6m × 0.77m × 0.78m",
+            source: "PromptSpace 3D Starter Pack (Self-hosted GLB)",
+            license: "CC0-1.0",
+            attribution: "Authored for PromptSpace 3D (CC0 1.0 Universal)"
+          }
+        ]
+      }
+    });
+
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.project.scene.nodes[0]).toMatchObject({
+      kind: "asset",
+      assetId: "asset-studio-desk",
+      modelUrl: "/assets/models/studio-desk.glb",
+      license: "CC0-1.0"
+    });
+
+    const getRes = await alice.get("/api/projects/asset-studio");
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.project.scene.nodes[0].attribution).toContain("CC0");
+
+    const badUrlRes = await alice.post("/api/projects").send({
+      name: "Bad Asset URL",
+      scene: {
+        schemaVersion: 1,
+        starterMode: "blank",
+        selectedId: null,
+        nodes: [
+          {
+            ...createRes.body.project.scene.nodes[0],
+            id: "asset-bad",
+            modelUrl: "javascript:alert(1)"
+          }
+        ]
+      }
+    });
+    expect(badUrlRes.status).toBe(400);
+    expect(badUrlRes.body.error.code).toBe("VALIDATION_ERROR");
+  });
+
   it("returns 503 DATABASE_UNAVAILABLE cleanly when MongoDB is disconnected", async () => {
     await disconnectDatabase();
     const res = await request(app).get("/api/projects");

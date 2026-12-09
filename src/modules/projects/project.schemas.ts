@@ -50,6 +50,18 @@ const sceneGroupNodeSchema = z.object({
   kind: z.literal("group")
 });
 
+const safeModelUrlSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(512)
+  .refine(
+    (url) =>
+      (/^\/(?!\/)[^\s]*\.glb$/i.test(url) && !url.includes("..")) ||
+      /^https?:\/\/[^\s]+$/i.test(url),
+    "Model URL must be a relative .glb path or an http(s) URL."
+  );
+
 const sceneMeshNodeSchema = z.object({
   ...baseNodeShape,
   kind: z.literal("mesh"),
@@ -58,9 +70,22 @@ const sceneMeshNodeSchema = z.object({
   material: sceneMaterialSchema
 });
 
+const sceneAssetNodeSchema = z.object({
+  ...baseNodeShape,
+  kind: z.literal("asset"),
+  assetId: z.string().trim().min(1).max(120),
+  modelUrl: safeModelUrlSchema,
+  format: z.literal("glb"),
+  dimensions: z.string().trim().min(1).max(120),
+  source: z.string().trim().min(1).max(200),
+  license: z.string().trim().min(1).max(80),
+  attribution: z.string().trim().min(1).max(240)
+});
+
 export const sceneNodeSchema = z.discriminatedUnion("kind", [
   sceneGroupNodeSchema,
-  sceneMeshNodeSchema
+  sceneMeshNodeSchema,
+  sceneAssetNodeSchema
 ]);
 
 export const scenePayloadSchema = z.object({

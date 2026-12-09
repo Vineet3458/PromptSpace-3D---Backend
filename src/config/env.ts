@@ -8,7 +8,7 @@ const rawEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().positive().default(4000),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
-  MONGODB_URI: z.string().min(1).default("mongodb://127.0.0.1:27017/promptspace3d"),
+  MONGODB_URI: z.string().trim().optional(),
   JSON_BODY_LIMIT: z.string().default("2mb"),
   JWT_SECRET: z.string().optional(),
   JWT_EXPIRES_IN: z.string().default("7d"),
@@ -16,6 +16,19 @@ const rawEnvSchema = z.object({
 });
 
 const parsed = rawEnvSchema.parse(process.env);
+
+function resolveMongoUri(): string {
+  const provided = parsed.MONGODB_URI?.trim();
+  if (provided && provided.length > 0) {
+    return provided;
+  }
+
+  if (parsed.NODE_ENV === "production") {
+    throw new Error("MONGODB_URI environment variable is required in production.");
+  }
+
+  return "mongodb://127.0.0.1:27017/promptspace3d";
+}
 
 function resolveJwtSecret(): string {
   const provided = parsed.JWT_SECRET?.trim();
@@ -39,5 +52,6 @@ function resolveJwtSecret(): string {
 
 export const env = {
   ...parsed,
+  MONGODB_URI: resolveMongoUri(),
   JWT_SECRET: resolveJwtSecret()
 };

@@ -14,7 +14,7 @@ const SceneNodeSubSchema = new Schema(
   {
     id: { type: String, required: true },
     name: { type: String, required: true },
-    kind: { type: String, enum: ["group", "mesh"], required: true },
+    kind: { type: String, enum: ["group", "mesh", "asset"], required: true },
     parentId: { type: String, default: null },
     visible: { type: Boolean, required: true },
     locked: { type: Boolean, required: true },
@@ -27,7 +27,13 @@ const SceneNodeSubSchema = new Schema(
       required: false
     },
     dimensions: { type: String, required: false },
-    material: { type: SceneMaterialSubSchema, required: false }
+    material: { type: SceneMaterialSubSchema, required: false },
+    assetId: { type: String, required: false },
+    modelUrl: { type: String, required: false },
+    format: { type: String, enum: ["glb"], required: false },
+    source: { type: String, required: false },
+    license: { type: String, required: false },
+    attribution: { type: String, required: false }
   },
   { _id: false }
 );
