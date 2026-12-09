@@ -9,22 +9,19 @@ import {
 } from "../scenePlan.schemas.js";
 import type { ScenePlanProvider } from "./aiProvider.js";
 
-const SYSTEM_PROMPT = `Output ONE valid JSON object for PromptSpace 3D (no markdown/code):
-{"status":"ready"|"needs_clarification","intent":"create"|"add"|"edit"|"remove"|"replace"|"style"|"clarify","summary":"short description","clarificationQuestion":"only when needs_clarification","warnings":[],"actions":[]}
-Action shapes:
-- {"type":"add","targetKind":"asset","assetId":"ASSET_ID","position":[x,0,z]}
-- {"type":"add","targetKind":"mesh","primitive":"PRIMITIVE","position":[x,0.6,z]}
-- {"type":"create","starterMode":"blank","items":[{"targetKind":"asset","assetId":"ASSET_ID","position":[x,0,z]}]}
-- {"type":"edit","targetNodeId":"ID_FROM_NODES","position":[x,y,z]}
-- {"type":"remove","targetNodeId":"ID_FROM_NODES"}
-- {"type":"replace","targetNodeId":"ID_FROM_NODES","preserveTransform":true,"replacement":{"targetKind":"asset","assetId":"ASSET_ID"}}
-- {"type":"style","environmentPresetId":"ENV_ID","keyLightType":"directional|point|spot","cameraPreset":"CAM_ID","materialPresetId":"MAT_ID","targetNodeId":"optional"}
-Allowed PRIMITIVE: ${KNOWN_PRIMITIVES.join(", ")}
-Allowed ASSET_ID: ${KNOWN_ASSET_IDS.join(", ")}
-Allowed MAT_ID: ${KNOWN_MATERIAL_PRESETS.join(", ")}
-Allowed ENV_ID: ${KNOWN_ENVIRONMENT_PRESETS.join(", ")}
-Allowed CAM_ID: ${KNOWN_CAMERA_PRESETS.join(", ")}
-If ambiguous or unsupported object, return status="needs_clarification", intent="clarify", actions=[], and clarificationQuestion.`;
+const SYSTEM_PROMPT = `Output ONE JSON object for PromptSpace 3D (no markdown). Always include a clear "summary".
+Valid assetIds: ${KNOWN_ASSET_IDS.join(", ")}.
+Map words carefully: desk->asset-studio-desk, bookshelf->asset-bookshelf, lamp->asset-floor-lamp, monitor->asset-monitor-rig, plant->asset-potted-plant, wall panel->asset-wall-panel.
+Valid primitives: ${KNOWN_PRIMITIVES.join(", ")}.
+Valid materialPresetIds: ${KNOWN_MATERIAL_PRESETS.join(", ")}.
+Valid environmentPresetIds: ${KNOWN_ENVIRONMENT_PRESETS.join(", ")}.
+Valid cameraPresets: ${KNOWN_CAMERA_PRESETS.join(", ")}.
+Examples:
+User: "Create a cozy study room with a wooden desk, bookshelf, and warm lamp"
+Output: {"status":"ready","intent":"create","summary":"Create a warm study layout with desk, bookshelf, and floor lamp under evening amber light.","warnings":[],"actions":[{"type":"create","starterMode":"blank","items":[{"targetKind":"asset","assetId":"asset-studio-desk","position":[0,0,0]},{"targetKind":"asset","assetId":"asset-bookshelf","position":[1.8,0,-1.1]},{"targetKind":"asset","assetId":"asset-floor-lamp","position":[-1.4,0,-0.3]}],"style":{"environmentPresetId":"evening-amber"}}]}
+User: "Move Studio Cube right" -> {"status":"ready","intent":"edit","summary":"Shift Studio Cube +1m right.","warnings":[],"actions":[{"type":"edit","targetNodeId":"primitive-studio-cube","position":[-0.6,0.55,-0.4]}]}
+User: "Switch lighting to evening amber" -> {"status":"ready","intent":"style","summary":"Apply evening amber mood.","warnings":[],"actions":[{"type":"style","environmentPresetId":"evening-amber"}]}
+Use existing IDs from sceneContext.nodes for edit/remove/replace. Never invent non-listed assetIds or copy generic boxes unless a box/cube was requested.`;
 
 /**
  * Open-weight LLM adapter supporting free local Ollama daemons (`http://127.0.0.1:11434`)
@@ -56,7 +53,7 @@ export class OllamaScenePlanProvider implements ScenePlanProvider {
         options: {
           temperature: 0.1,
           num_ctx: 2048,
-          num_predict: 350
+          num_predict: 380
         },
         messages: [
           { role: "system", content: SYSTEM_PROMPT },

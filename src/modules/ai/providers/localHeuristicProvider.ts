@@ -38,30 +38,67 @@ const COLOR_MAP: Array<{ keywords: string[]; hex: string; label: string }> = [
   { keywords: ["black", "obsidian", "charcoal"], hex: "#1e293b", label: "Charcoal Slate" }
 ];
 
-type ObjectMatch =
-  | { targetKind: "asset"; assetId: KnownAssetId; name: string }
-  | { targetKind: "mesh"; primitive: KnownPrimitive; name: string };
+const NUMBER_WORDS: Record<string, number> = {
+  two: 2,
+  three: 3,
+  four: 4,
+  pair: 2,
+  double: 2,
+  triple: 3
+};
 
-function findObjectsInText(text: string): ObjectMatch[] {
+export type ObjectMatch =
+  | { targetKind: "asset"; assetId: KnownAssetId; name: string; count: number }
+  | { targetKind: "mesh"; primitive: KnownPrimitive; name: string; count: number };
+
+function detectQuantityBeforeAlias(lowerText: string, alias: string): number {
+  const numPattern = new RegExp(`\\b(\\d+)\\s+(?:[a-z]+\\s+){0,2}${alias}s?\\b`, "i");
+  const numMatch = lowerText.match(numPattern);
+  if (numMatch?.[1]) {
+    return Math.min(4, Math.max(1, Number.parseInt(numMatch[1], 10)));
+  }
+
+  for (const [word, qty] of Object.entries(NUMBER_WORDS)) {
+    const wordPattern = new RegExp(`\\b${word}\\s+(?:[a-z]+\\s+){0,2}${alias}s?\\b`, "i");
+    if (wordPattern.test(lowerText)) {
+      return qty;
+    }
+  }
+  return 1;
+}
+
+export function findObjectsInText(text: string): ObjectMatch[] {
   const lower = text.toLowerCase();
   const matches: ObjectMatch[] = [];
   const seen = new Set<string>();
 
   for (const asset of KNOWN_CATALOG_ASSETS) {
-    if (asset.aliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(lower))) {
-      if (!seen.has(asset.id)) {
-        seen.add(asset.id);
-        matches.push({ targetKind: "asset", assetId: asset.id, name: asset.name });
-      }
+    const matchedAlias = asset.aliases.find((alias) =>
+      new RegExp(`\\b${alias}\\b`, "i").test(lower)
+    );
+    if (matchedAlias && !seen.has(asset.id)) {
+      seen.add(asset.id);
+      matches.push({
+        targetKind: "asset",
+        assetId: asset.id,
+        name: asset.name,
+        count: detectQuantityBeforeAlias(lower, matchedAlias)
+      });
     }
   }
 
   for (const prim of PRIMITIVE_KEYWORDS) {
-    if (prim.aliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(lower))) {
-      if (!seen.has(prim.primitive)) {
-        seen.add(prim.primitive);
-        matches.push({ targetKind: "mesh", primitive: prim.primitive, name: prim.label });
-      }
+    const matchedAlias = prim.aliases.find((alias) =>
+      new RegExp(`\\b${alias}\\b`, "i").test(lower)
+    );
+    if (matchedAlias && !seen.has(prim.primitive)) {
+      seen.add(prim.primitive);
+      matches.push({
+        targetKind: "mesh",
+        primitive: prim.primitive,
+        name: prim.label,
+        count: detectQuantityBeforeAlias(lower, matchedAlias)
+      });
     }
   }
 
@@ -78,11 +115,9 @@ function findTargetNodeInPrompt(
     return sceneContext.nodes.find((n) => n.id === sceneContext.selectedId) ?? null;
   }
 
-  // Exact or partial node name match
   const byName = sceneContext.nodes.find((node) => lower.includes(node.name.toLowerCase()));
   if (byName) return byName;
 
-  // Match by primitive/asset alias against existing nodes in scene
   for (const node of sceneContext.nodes) {
     if (node.kind === "asset" && node.assetId) {
       const assetMeta = KNOWN_CATALOG_ASSETS.find((a) => a.id === node.assetId);
@@ -98,7 +133,6 @@ function findTargetNodeInPrompt(
     }
   }
 
-  // Pronouns ("it", "this", "object") resolve to active selection if available
   if (/\b(it|this|object)\b/.test(lower) && sceneContext.selectedId) {
     return sceneContext.nodes.find((n) => n.id === sceneContext.selectedId) ?? null;
   }
@@ -178,6 +212,42 @@ function detectStylePatch(prompt: string): Extract<ScenePlanAction, { type: "sty
   return hasChanges ? (patch as Extract<ScenePlanAction, { type: "style" }>) : null;
 }
 
+function semanticAssetPlacement(
+  assetId: KnownAssetId,
+  copyIndex: number,
+  totalCopies: number,
+  hasDeskInScene: boolean,
+  fallbackSlot: [number, number, number]
+): { position: [number, number, number]; rotation?: [number, number, number] } {
+  const spread = totalCopies > 1 ? (copyIndex - (totalCopies - 1) / 2) * 0.85 : 0;
+
+  switch (assetId) {
+    case "asset-studio-desk":
+      return { position: [Number((copyIndex * 2.1).toFixed(2)), 0, 0] };
+    case "asset-monitor-rig":
+      if (hasDeskInScene) {
+        return { position: [Number(spread.toFixed(2)), 0.77, -0.1] };
+      }
+      return { position: [Number(spread.toFixed(2)), 0, 0] };
+    case "asset-floor-lamp":
+      return {
+        position: [Number((-1.45 - copyIndex * 0.7).toFixed(2)), 0, -0.35],
+        rotation: [0, 0.4, 0]
+      };
+    case "asset-bookshelf":
+      return {
+        position: [Number((1.85 + copyIndex * 1.1).toFixed(2)), 0, -1.15],
+        rotation: [0, -0.25, 0]
+      };
+    case "asset-wall-panel":
+      return { position: [Number((spread * 1.5).toFixed(2)), 0, -1.65] };
+    case "asset-potted-plant":
+      return { position: [Number((1.35 + copyIndex * 0.75).toFixed(2)), 0, 0.35] };
+    default:
+      return { position: fallbackSlot };
+  }
+}
+
 function nextSlotPosition(existingCount: number, indexInBatch: number): [number, number, number] {
   const idx = existingCount + indexInBatch;
   const col = idx % 4;
@@ -187,7 +257,7 @@ function nextSlotPosition(existingCount: number, indexInBatch: number): [number,
 
 /**
  * Free, zero-dependency deterministic local planner translating natural-language
- * prompts into typed, strictly validated scene plans without paid API calls.
+ * prompts into typed, spatially sensible scene plans without paid API calls.
  */
 export class LocalHeuristicProvider implements ScenePlanProvider {
   readonly id = "local-heuristic" as const;
@@ -293,38 +363,76 @@ export class LocalHeuristicProvider implements ScenePlanProvider {
       const warnings: string[] = [];
       if (objects.length === 0) {
         objects = [
-          { targetKind: "asset", assetId: "asset-studio-desk", name: "Modular Studio Desk" },
-          { targetKind: "asset", assetId: "asset-monitor-rig", name: "Studio Display & Keyboard" },
-          { targetKind: "asset", assetId: "asset-floor-lamp", name: "Minimal Floor Lamp" }
+          {
+            targetKind: "asset",
+            assetId: "asset-studio-desk",
+            name: "Modular Studio Desk",
+            count: 1
+          },
+          {
+            targetKind: "asset",
+            assetId: "asset-monitor-rig",
+            name: "Studio Display & Keyboard",
+            count: 1
+          },
+          { targetKind: "asset", assetId: "asset-floor-lamp", name: "Minimal Floor Lamp", count: 1 }
         ];
         warnings.push(
           "Used balanced starter study assets (desk, monitor, lamp) for the room prompt."
         );
       }
 
-      const items = objects.slice(0, 12).map((obj, idx) => {
-        const pos = nextSlotPosition(0, idx);
-        if (obj.targetKind === "mesh") {
-          return {
-            targetKind: "mesh" as const,
-            primitive: obj.primitive,
-            name: obj.name,
-            position: [pos[0], obj.primitive === "plane" ? 0.02 : 0.6, pos[2]] as [
-              number,
-              number,
-              number
-            ],
-            ...(matOverride ? { material: matOverride } : {})
-          };
+      const hasDesk = objects.some(
+        (o) => o.targetKind === "asset" && o.assetId === "asset-studio-desk"
+      );
+      const items: Array<
+        | {
+            targetKind: "mesh";
+            primitive: KnownPrimitive;
+            name: string;
+            position: [number, number, number];
+          }
+        | {
+            targetKind: "asset";
+            assetId: KnownAssetId;
+            name: string;
+            position: [number, number, number];
+            rotation?: [number, number, number];
+          }
+      > = [];
+
+      for (const obj of objects) {
+        for (let copyIdx = 0; copyIdx < obj.count && items.length < 12; copyIdx += 1) {
+          const fallbackSlot = nextSlotPosition(0, items.length);
+          const itemName = obj.count > 1 ? `${obj.name} ${copyIdx + 1}` : obj.name;
+          if (obj.targetKind === "mesh") {
+            items.push({
+              targetKind: "mesh",
+              primitive: obj.primitive,
+              name: itemName,
+              position: [fallbackSlot[0], obj.primitive === "plane" ? 0.02 : 0.6, fallbackSlot[2]],
+              ...(matOverride ? { material: matOverride } : {})
+            });
+          } else {
+            const placement = semanticAssetPlacement(
+              obj.assetId,
+              copyIdx,
+              obj.count,
+              hasDesk,
+              fallbackSlot
+            );
+            items.push({
+              targetKind: "asset",
+              assetId: obj.assetId,
+              name: itemName,
+              position: placement.position,
+              ...(placement.rotation ? { rotation: placement.rotation } : {}),
+              // Apply color override only if user specifically mentioned a finish/color unrelated to generic "wooden desk"
+              ...(matOverride && !/\b(wooden|wood)\b/.test(lower) ? { material: matOverride } : {})
+            });
+          }
         }
-        return {
-          targetKind: "asset" as const,
-          assetId: obj.assetId,
-          name: obj.name,
-          position: pos,
-          ...(matOverride ? { material: matOverride } : {})
-        };
-      });
+      }
 
       const styleData = stylePatch
         ? (({ type: _ignored, ...rest }) => {
@@ -336,10 +444,8 @@ export class LocalHeuristicProvider implements ScenePlanProvider {
       return {
         status: "ready",
         intent: "create",
-        summary: `Create a ${items.length}-object studio scene (${items.map((i) => i.name).join(", ")})${
-          stylePatch?.environmentPresetId
-            ? ` with ${stylePatch.environmentPresetId} atmosphere`
-            : ""
+        summary: `Create ${items.length}-item studio layout (${items.map((i) => i.name).join(", ")})${
+          stylePatch?.environmentPresetId ? ` with ${stylePatch.environmentPresetId} mood` : ""
         }.`,
         warnings,
         actions: [
@@ -353,7 +459,7 @@ export class LocalHeuristicProvider implements ScenePlanProvider {
       };
     }
 
-    // 4. Add intent
+    // 4. Add intent (with optional simultaneous style patch!)
     if (/\b(add|insert|place|put)\b/.test(lower)) {
       const objects = findObjectsInText(trimmed);
       if (objects.length === 0) {
@@ -368,32 +474,55 @@ export class LocalHeuristicProvider implements ScenePlanProvider {
         };
       }
 
-      const actions: ScenePlanAction[] = objects.slice(0, 6).map((obj, idx) => {
-        const slot = nextSlotPosition(sceneContext.nodes.length, idx);
-        if (obj.targetKind === "asset") {
-          return {
-            type: "add",
-            targetKind: "asset",
-            assetId: obj.assetId,
-            name: obj.name,
-            position: slot,
-            ...(matOverride ? { material: matOverride } : {})
-          };
+      const hasDesk =
+        sceneContext.nodes.some((n) => n.assetId === "asset-studio-desk") ||
+        objects.some((o) => o.targetKind === "asset" && o.assetId === "asset-studio-desk");
+
+      const actions: ScenePlanAction[] = [];
+      for (const obj of objects) {
+        for (let copyIdx = 0; copyIdx < obj.count && actions.length < 6; copyIdx += 1) {
+          const fallbackSlot = nextSlotPosition(sceneContext.nodes.length, actions.length);
+          const itemName = obj.count > 1 ? `${obj.name} ${copyIdx + 1}` : obj.name;
+          if (obj.targetKind === "asset") {
+            const placement = semanticAssetPlacement(
+              obj.assetId,
+              copyIdx,
+              obj.count,
+              hasDesk,
+              fallbackSlot
+            );
+            actions.push({
+              type: "add",
+              targetKind: "asset",
+              assetId: obj.assetId,
+              name: itemName,
+              position: placement.position,
+              ...(placement.rotation ? { rotation: placement.rotation } : {}),
+              ...(matOverride && !/\b(wooden|wood)\b/.test(lower) ? { material: matOverride } : {})
+            });
+          } else {
+            actions.push({
+              type: "add",
+              targetKind: "mesh",
+              primitive: obj.primitive,
+              name: itemName,
+              position: [fallbackSlot[0], obj.primitive === "plane" ? 0.02 : 0.6, fallbackSlot[2]],
+              ...(matOverride ? { material: matOverride } : {})
+            });
+          }
         }
-        return {
-          type: "add",
-          targetKind: "mesh",
-          primitive: obj.primitive,
-          name: obj.name,
-          position: [slot[0], obj.primitive === "plane" ? 0.02 : 0.6, slot[2]],
-          ...(matOverride ? { material: matOverride } : {})
-        };
-      });
+      }
+
+      if (stylePatch) {
+        actions.push(stylePatch);
+      }
 
       return {
         status: "ready",
         intent: "add",
-        summary: `Add ${objects.map((o) => o.name).join(", ")} to "${sceneContext.sceneName}".`,
+        summary: `Add ${objects.map((o) => (o.count > 1 ? `${o.count}× ${o.name}` : o.name)).join(", ")} to "${sceneContext.sceneName}"${
+          stylePatch?.environmentPresetId ? ` and set ${stylePatch.environmentPresetId} mood` : ""
+        }.`,
         warnings: [],
         actions
       };

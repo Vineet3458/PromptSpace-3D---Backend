@@ -187,6 +187,138 @@ describe("AI scene-plan API & provider abstraction", () => {
       env.OLLAMA_BASE_URL = prevUrl;
     }
   });
+
+  it("arranges study room assets and multi-quantity monitors semantically on desk", async () => {
+    const studyRes = await request(app).post("/api/ai/plan").send({
+      prompt: "Create a cozy study room with a wooden desk, bookshelf, and warm lamp",
+      preferredProvider: "local",
+      sceneContext: SCENE_CONTEXT
+    });
+    expect(studyRes.status).toBe(200);
+    const createAction = studyRes.body.result.plan.actions[0];
+    expect(createAction.type).toBe("create");
+    expect(createAction.items).toHaveLength(3);
+    expect(createAction.items.map((item: { assetId: string }) => item.assetId)).toEqual(
+      expect.arrayContaining(["asset-studio-desk", "asset-bookshelf", "asset-floor-lamp"])
+    );
+    expect(createAction.style?.environmentPresetId).toBe("evening-amber");
+
+    const dualMonitorRes = await request(app).post("/api/ai/plan").send({
+      prompt: "Create a studio workspace with 2 monitors and a desk",
+      preferredProvider: "local",
+      sceneContext: SCENE_CONTEXT
+    });
+    expect(dualMonitorRes.status).toBe(200);
+    const workspaceAction = dualMonitorRes.body.result.plan.actions[0];
+    const monitors = workspaceAction.items.filter(
+      (item: { assetId?: string }) => item.assetId === "asset-monitor-rig"
+    );
+    const desks = workspaceAction.items.filter(
+      (item: { assetId?: string }) => item.assetId === "asset-studio-desk"
+    );
+    expect(monitors).toHaveLength(2);
+    expect(desks).toHaveLength(1);
+    for (const monitor of monitors) {
+      expect(monitor.position[1]).toBe(0.77);
+    }
+  });
+
+  it("falls back to complete local semantic plan when Ollama returns a degenerate single box", async () => {
+    const prevUrl = env.OLLAMA_BASE_URL;
+    env.OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        message: {
+          content: JSON.stringify({
+            status: "ready",
+            intent: "create",
+            summary: "Add box primitive.",
+            warnings: [],
+            actions: [
+              {
+                type: "add",
+                targetKind: "mesh",
+                primitive: "box",
+                name: "box",
+                position: [0, 0.6, -0.5]
+              }
+            ]
+          })
+        }
+      })
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const result = await generateValidatedScenePlan({
+        prompt: "Create a cozy study room with a wooden desk, bookshelf, and warm lamp",
+        preferredProvider: "ollama",
+        sceneContext: SCENE_CONTEXT
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.fallbackUsed).toBe(true);
+      expect(result.fallbackReason).toMatch(/omitted requested objects/i);
+      expect(result.provider).toBe("local-heuristic");
+      expect(result.intent).toBe("create");
+      const firstAction = result.plan.actions[0];
+      expect(firstAction?.type).toBe("create");
+      if (firstAction?.type === "create") {
+        expect(firstAction.items).toHaveLength(3);
+        expect(firstAction.style?.environmentPresetId).toBe("evening-amber");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      env.OLLAMA_BASE_URL = prevUrl;
+    }
+  });
+
+  it("preserves complete Ollama edit responses without unnecessary fallback", async () => {
+    const prevUrl = env.OLLAMA_BASE_URL;
+    env.OLLAMA_BASE_URL = "http://127.0.0.1:11434";
+
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        message: {
+          content: JSON.stringify({
+            status: "ready",
+            intent: "edit",
+            summary: "Move Studio Cube left.",
+            warnings: [],
+            actions: [
+              {
+                type: "edit",
+                targetNodeId: "primitive-studio-cube",
+                position: [-2.6, 0.55, 0]
+              }
+            ]
+          })
+        }
+      })
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const result = await generateValidatedScenePlan({
+        prompt: "Move Studio Cube left",
+        preferredProvider: "ollama",
+        sceneContext: SCENE_CONTEXT
+      });
+
+      expect(result.fallbackUsed).toBe(false);
+      expect(result.provider).toBe("ollama");
+      expect(result.plan.actions[0]).toMatchObject({
+        type: "edit",
+        targetNodeId: "primitive-studio-cube"
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      env.OLLAMA_BASE_URL = prevUrl;
+    }
+  });
 });
 
 afterEach(() => {
