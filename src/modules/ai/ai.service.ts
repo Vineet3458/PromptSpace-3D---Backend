@@ -14,6 +14,7 @@ import {
 import type { ScenePlanProvider } from "./providers/aiProvider.js";
 import { findObjectsInText, LocalHeuristicProvider } from "./providers/localHeuristicProvider.js";
 import { OllamaScenePlanProvider } from "./providers/ollamaProvider.js";
+import { collectPlanSpatialWarnings } from "./spatialValidation.js";
 
 const localProvider = new LocalHeuristicProvider();
 const ollamaProvider = new OllamaScenePlanProvider();
@@ -202,6 +203,12 @@ export async function generateValidatedScenePlan(
     validated = validateUntrustedScenePlan(localCandidate, request.sceneContext);
   }
 
+  const spatialWarnings =
+    validated.status === "ready"
+      ? collectPlanSpatialWarnings(validated.actions, request.sceneContext)
+      : [];
+  const combinedWarnings = Array.from(new Set([...validated.warnings, ...spatialWarnings]));
+
   return {
     status: validated.status,
     provider: activeProviderId,
@@ -212,7 +219,7 @@ export async function generateValidatedScenePlan(
     ...(validated.clarificationQuestion
       ? { clarificationQuestion: validated.clarificationQuestion }
       : {}),
-    warnings: validated.warnings,
+    warnings: combinedWarnings,
     plan: {
       planId: createPlanId(),
       schemaVersion: SCENE_PLAN_SCHEMA_VERSION,

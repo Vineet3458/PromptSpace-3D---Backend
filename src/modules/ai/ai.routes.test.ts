@@ -319,6 +319,44 @@ describe("AI scene-plan API & provider abstraction", () => {
       env.OLLAMA_BASE_URL = prevUrl;
     }
   });
+
+  it("attaches spatial placement warnings when a proposed AI plan overlaps existing geometry or clips bounds", async () => {
+    const collidingProvider: ScenePlanProvider = {
+      id: "ollama",
+      async generateRawPlan() {
+        return {
+          status: "ready",
+          intent: "add",
+          summary: "Place box overlapping Studio Cube and outside bounds.",
+          warnings: [],
+          actions: [
+            {
+              type: "add",
+              targetKind: "mesh",
+              primitive: "box",
+              name: "Colliding Box",
+              position: [-1.5, 0.55, 0]
+            },
+            {
+              type: "add",
+              targetKind: "mesh",
+              primitive: "sphere",
+              name: "Far Sphere",
+              position: [12, 0.6, 0]
+            }
+          ]
+        };
+      }
+    };
+
+    const result = await generateValidatedScenePlan(
+      { prompt: "Add box and sphere", sceneContext: SCENE_CONTEXT },
+      collidingProvider
+    );
+
+    expect(result.warnings.some((w) => /overlaps existing "Studio Cube"/i.test(w))).toBe(true);
+    expect(result.warnings.some((w) => /outside the default 13m × 13m/i.test(w))).toBe(true);
+  });
 });
 
 afterEach(() => {
