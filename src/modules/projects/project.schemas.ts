@@ -205,6 +205,24 @@ export const projectIdParamSchema = z.object({
     )
 });
 
+export const versionIdParamSchema = projectIdParamSchema.extend({
+  versionId: z
+    .string()
+    .trim()
+    .regex(
+      PROJECT_ID_PATTERN,
+      "Version ID must contain only letters, numbers, dashes, or underscores."
+    )
+});
+
+export const createProjectVersionSchema = z.object({
+  label: z.string().trim().min(1, "Version label is required.").max(120),
+  kind: z.enum(["manual", "auto"]).default("manual"),
+  scene: scenePayloadSchema.optional()
+});
+
+export type CreateProjectVersionDto = z.infer<typeof createProjectVersionSchema>;
+
 export const createProjectSchema = z.object({
   projectId: z
     .string()

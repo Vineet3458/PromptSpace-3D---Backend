@@ -161,6 +161,38 @@ export const openApiSpec = {
         }
       }
     },
+    "/api/projects/{projectId}/versions": {
+      get: {
+        summary: "List persisted version metadata snapshots for an owned project",
+        parameters: [{ $ref: "#/components/parameters/ProjectIdParam" }],
+        responses: {
+          "200": { description: "List of ProjectVersionSummaryDto" },
+          "401": { description: "Authentication required" },
+          "403": { description: "Forbidden" }
+        }
+      },
+      post: {
+        summary: "Create a named or automatic scene version snapshot",
+        parameters: [{ $ref: "#/components/parameters/ProjectIdParam" }],
+        responses: {
+          "201": { description: "Created ProjectVersionSummaryDto" },
+          "400": { description: "Invalid version label or scene integrity error" },
+          "401": { description: "Authentication required" }
+        }
+      }
+    },
+    "/api/projects/{projectId}/versions/{versionId}/restore": {
+      post: {
+        summary:
+          "Restore a previous version non-destructively (creates an auto-backup of current scene first)",
+        parameters: [{ $ref: "#/components/parameters/ProjectIdParam" }],
+        responses: {
+          "200": { description: "Restored ProjectDetailDto and backupVersion summary" },
+          "401": { description: "Authentication required" },
+          "404": { description: "Project or version not found" }
+        }
+      }
+    },
     "/api/ai/status": {
       get: {
         summary:

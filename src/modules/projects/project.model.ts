@@ -102,7 +102,7 @@ const SceneCameraSubSchema = new Schema(
   { _id: false }
 );
 
-const SceneSubSchema = new Schema(
+export const SceneSubSchema = new Schema(
   {
     schemaVersion: { type: Number, required: true, default: 1 },
     starterMode: { type: String, enum: ["blank", "sample-room"], default: "sample-room" },

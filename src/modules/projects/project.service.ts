@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { AppError } from "../../utils/appError.js";
 import { ProjectModel, type ProjectDocumentType } from "./project.model.js";
+import { ProjectVersionModel, type ProjectVersionDocumentType } from "./projectVersion.model.js";
 import {
   DEFAULT_SCENE_CAMERA_DTO,
   DEFAULT_SCENE_ENVIRONMENT_DTO,
@@ -8,10 +9,23 @@ import {
   SCENE_SCHEMA_VERSION,
   validateSceneIntegrity,
   type CreateProjectDto,
+  type CreateProjectVersionDto,
   type SceneNodeDto,
   type ScenePayloadDto,
   type UpdateProjectDto
 } from "./project.schemas.js";
+
+export const MAX_PROJECT_VERSIONS = 25;
+
+export interface ProjectVersionSummaryDto {
+  versionId: string;
+  projectId: string;
+  label: string;
+  kind: "manual" | "auto";
+  objectCount: number;
+  schemaVersion: number;
+  createdAt: string;
+}
 
 export interface ProjectSummaryDto {
   projectId: string;
@@ -334,4 +348,162 @@ export async function deleteProjectById(projectId: string, ownerId: string): Pro
   }
 
   await ProjectModel.deleteOne({ projectId, ownerId });
+  await ProjectVersionModel.deleteMany({ projectId, ownerId });
+}
+
+function toVersionSummary(
+  doc: Pick<
+    ProjectVersionDocumentType & { createdAt?: Date },
+    "versionId" | "projectId" | "label" | "kind" | "objectCount" | "schemaVersion" | "createdAt"
+  >
+): ProjectVersionSummaryDto {
+  return {
+    versionId: doc.versionId,
+    projectId: doc.projectId,
+    label: doc.label,
+    kind: doc.kind === "auto" ? "auto" : "manual",
+    objectCount: doc.objectCount,
+    schemaVersion: doc.schemaVersion,
+    createdAt:
+      doc.createdAt instanceof Date ? doc.createdAt.toISOString() : new Date().toISOString()
+  };
+}
+
+async function pruneOldProjectVersions(projectId: string, ownerId: string): Promise<void> {
+  const overflowDocs = await ProjectVersionModel.find({ projectId, ownerId })
+    .sort({ createdAt: -1 })
+    .skip(MAX_PROJECT_VERSIONS)
+    .select({ _id: 1 })
+    .lean();
+
+  if (overflowDocs.length > 0) {
+    await ProjectVersionModel.deleteMany({
+      _id: { $in: overflowDocs.map((d) => d._id) }
+    });
+  }
+}
+
+export async function listProjectVersions(
+  projectId: string,
+  ownerId: string
+): Promise<ProjectVersionSummaryDto[]> {
+  await getProjectById(projectId, ownerId);
+
+  const docs = (await ProjectVersionModel.find({ projectId, ownerId })
+    .sort({ createdAt: -1 })
+    .limit(MAX_PROJECT_VERSIONS)
+    .select({
+      versionId: 1,
+      projectId: 1,
+      label: 1,
+      kind: 1,
+      objectCount: 1,
+      schemaVersion: 1,
+      createdAt: 1
+    })
+    .lean()) as Array<
+    Pick<
+      ProjectVersionDocumentType & { createdAt?: Date },
+      "versionId" | "projectId" | "label" | "kind" | "objectCount" | "schemaVersion" | "createdAt"
+    >
+  >;
+
+  return docs.map(toVersionSummary);
+}
+
+export async function createProjectVersion(
+  projectId: string,
+  ownerId: string,
+  input: CreateProjectVersionDto,
+  rawBody?: unknown
+): Promise<ProjectVersionSummaryDto> {
+  const project = await getProjectById(projectId, ownerId);
+  const sceneToPersist = input.scene
+    ? validateSceneIntegrity({ ...input.scene, updatedAt: new Date().toISOString() }, rawBody)
+    : project.scene;
+
+  const versionId = `ver-${crypto.randomBytes(6).toString("hex")}`;
+  const created = await ProjectVersionModel.create({
+    versionId,
+    projectId,
+    ownerId,
+    label: input.label,
+    kind: input.kind,
+    objectCount: sceneToPersist.nodes.length,
+    schemaVersion: sceneToPersist.schemaVersion,
+    scene: sceneToPersist
+  });
+
+  await pruneOldProjectVersions(projectId, ownerId);
+  return toVersionSummary(
+    created.toObject() as unknown as ProjectVersionDocumentType & { createdAt?: Date }
+  );
+}
+
+/**
+ * Restores a previously saved version into the active project document without deleting
+ * or overwriting history: first records an automatic backup checkpoint of the current scene.
+ */
+export async function restoreProjectVersion(
+  projectId: string,
+  ownerId: string,
+  versionId: string
+): Promise<{
+  project: ProjectDetailDto;
+  backupVersion: ProjectVersionSummaryDto;
+  restoredFromVersionId: string;
+}> {
+  const existingProject = await ProjectModel.findOne({ projectId });
+  if (!existingProject) {
+    throw new AppError(404, "PROJECT_NOT_FOUND", `Project "${projectId}" was not found.`);
+  }
+  if (existingProject.ownerId !== ownerId) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "You do not have permission to restore versions of this project."
+    );
+  }
+
+  const targetVersion = (await ProjectVersionModel.findOne({
+    projectId,
+    ownerId,
+    versionId
+  }).lean()) as (ProjectVersionDocumentType & { createdAt?: Date }) | null;
+
+  if (!targetVersion) {
+    throw new AppError(404, "VERSION_NOT_FOUND", `Saved version "${versionId}" was not found.`);
+  }
+
+  // Non-destructive safeguard: snapshot the current active scene before restoring
+  const currentSceneDto = toSceneDto(existingProject.scene);
+  const backupDoc = await ProjectVersionModel.create({
+    versionId: `ver-${crypto.randomBytes(6).toString("hex")}`,
+    projectId,
+    ownerId,
+    label: `Auto-backup before restoring "${targetVersion.label}"`.slice(0, 120),
+    kind: "auto",
+    objectCount: currentSceneDto.nodes.length,
+    schemaVersion: currentSceneDto.schemaVersion,
+    scene: currentSceneDto
+  });
+
+  const restoredScene = validateSceneIntegrity({
+    ...toSceneDto(targetVersion.scene),
+    updatedAt: new Date().toISOString()
+  });
+
+  existingProject.set("scene", restoredScene);
+  const savedProject = await existingProject.save();
+  await pruneOldProjectVersions(projectId, ownerId);
+
+  return {
+    project: toProjectDetail(
+      savedProject.toObject() as ProjectDocumentType & { createdAt?: Date; updatedAt?: Date }
+    ),
+    backupVersion: toVersionSummary(
+      backupDoc.toObject() as unknown as ProjectVersionDocumentType & { createdAt?: Date }
+    ),
+    restoredFromVersionId: versionId
+  };
 }

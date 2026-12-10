@@ -4,14 +4,19 @@ import { requireDatabase } from "../../middleware/requireDatabase.js";
 import { AppError } from "../../utils/appError.js";
 import {
   createProjectSchema,
+  createProjectVersionSchema,
   projectIdParamSchema,
-  updateProjectSchema
+  updateProjectSchema,
+  versionIdParamSchema
 } from "./project.schemas.js";
 import {
   createProject,
+  createProjectVersion,
   deleteProjectById,
   getProjectById,
+  listProjectVersions,
   listProjectsByOwner,
+  restoreProjectVersion,
   updateProjectById
 } from "./project.service.js";
 
@@ -81,3 +86,46 @@ projectsRouter.delete("/:projectId", async (req: Request, res: Response, next: N
     next(error);
   }
 });
+
+projectsRouter.get(
+  "/:projectId/versions",
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const ownerId = requireOwner(res);
+      const { projectId } = projectIdParamSchema.parse(req.params);
+      const versions = await listProjectVersions(projectId, ownerId);
+      res.status(200).json({ versions });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+projectsRouter.post(
+  "/:projectId/versions",
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const ownerId = requireOwner(res);
+      const { projectId } = projectIdParamSchema.parse(req.params);
+      const body = createProjectVersionSchema.parse(req.body);
+      const version = await createProjectVersion(projectId, ownerId, body, req.body);
+      res.status(201).json({ version });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+projectsRouter.post(
+  "/:projectId/versions/:versionId/restore",
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const ownerId = requireOwner(res);
+      const { projectId, versionId } = versionIdParamSchema.parse(req.params);
+      const outcome = await restoreProjectVersion(projectId, ownerId, versionId);
+      res.status(200).json(outcome);
+    } catch (error) {
+      next(error);
+    }
+  }
+);

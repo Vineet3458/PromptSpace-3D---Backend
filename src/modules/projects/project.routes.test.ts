@@ -332,6 +332,76 @@ describe("Projects API & authenticated MongoDB persistence", () => {
     expect(getRes.body.project.scene.camera.preset).toBe("top");
   });
 
+  it("persists named versions, caps history size, enforces ownership, and restores non-destructively", async () => {
+    const alice = request.agent(app);
+    await alice.post("/api/auth/register").send({
+      name: "Alice",
+      email: "alice-ver@example.com",
+      password: "Password123!"
+    });
+
+    const bob = request.agent(app);
+    await bob.post("/api/auth/register").send({
+      name: "Bob",
+      email: "bob-ver@example.com",
+      password: "Password123!"
+    });
+
+    const createRes = await alice.post("/api/projects").send({
+      projectId: "versioned-studio",
+      name: "Versioned Studio",
+      category: "Interior",
+      scene: VALID_SCENE
+    });
+    expect(createRes.status).toBe(201);
+
+    // Save Version 1 ("Starter Studio")
+    const v1Res = await alice.post("/api/projects/versioned-studio/versions").send({
+      label: "Starter Studio"
+    });
+    expect(v1Res.status).toBe(201);
+    const v1Id = v1Res.body.version.versionId as string;
+    expect(v1Res.body.version.objectCount).toBe(2);
+
+    // Mutate project to have only 1 renamed node (Version 2 current active state)
+    const updateRes = await alice.put("/api/projects/versioned-studio").send({
+      scene: {
+        ...VALID_SCENE,
+        selectedId: "cube-1",
+        nodes: [{ ...VALID_SCENE.nodes[1]!, parentId: null, name: "Edited Hero Cube" }]
+      }
+    });
+    expect(updateRes.status).toBe(200);
+
+    // Bob cannot list or restore Alice's versions
+    const bobList = await bob.get("/api/projects/versioned-studio/versions");
+    expect(bobList.status).toBe(403);
+    const bobRestore = await bob.post(`/api/projects/versioned-studio/versions/${v1Id}/restore`);
+    expect(bobRestore.status).toBe(403);
+
+    // Alice restores Starter Studio -> auto-backup of "Edited Hero Cube" MUST be created first!
+    const restoreRes = await alice.post(`/api/projects/versioned-studio/versions/${v1Id}/restore`);
+    expect(restoreRes.status).toBe(200);
+    expect(restoreRes.body.project.scene.nodes).toHaveLength(2);
+    expect(restoreRes.body.backupVersion.kind).toBe("auto");
+    expect(restoreRes.body.backupVersion.objectCount).toBe(1);
+    expect(restoreRes.body.backupVersion.label).toContain("Auto-backup");
+
+    // Verify list omits heavy scene nodes arrays and contains both Starter Studio + Auto-backup
+    const listRes = await alice.get("/api/projects/versioned-studio/versions");
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.versions).toHaveLength(2);
+    expect(listRes.body.versions[0].scene).toBeUndefined();
+
+    // Verify cap enforcement (MAX_PROJECT_VERSIONS = 25)
+    for (let i = 0; i < 26; i += 1) {
+      await alice.post("/api/projects/versioned-studio/versions").send({ label: `Cap ${i}` });
+    }
+    const cappedRes = await alice.get("/api/projects/versioned-studio/versions");
+    expect(cappedRes.status).toBe(200);
+    expect(cappedRes.body.versions.length).toBeLessThanOrEqual(25);
+  });
+
   it("returns 503 DATABASE_UNAVAILABLE cleanly when MongoDB is disconnected", async () => {
     await disconnectDatabase();
     const res = await request(app).get("/api/projects");
